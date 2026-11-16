@@ -218,6 +218,20 @@
       "when": 1793103431954,
       "tag": "0030_website_announcements",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1793610831633,
+      "tag": "0031_optional_passenger_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794417017363,
+      "tag": "0032_feedback_branding",
+      "breakpoints": true
     }
   ]
 }

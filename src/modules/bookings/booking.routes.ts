@@ -1,3 +1,4 @@
+import { Type } from 'typebox';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import type { AuthGuards } from '../auth/auth.guard.js';
 import { presentEngagement } from '../engagements/engagement.presenter.js';
@@ -8,6 +9,8 @@ import {
   bookingListResponseSchema,
   bookingResponseSchema,
   createBookingBodySchema,
+  feedbackBrandingSchema,
+  updateFeedbackBrandingSchema,
   idParamsSchema,
   updateBookingBodySchema,
 } from './booking.schemas.js';
@@ -85,10 +88,30 @@ export const bookingRoutes: FastifyPluginAsyncTypebox<{
         data: {
           ...presentBooking(booking),
           tripCount,
+          feedbackBranding: { title: booking.feedbackTitle, logo: booking.feedbackLogo },
           engagements: engagements.map(presentEngagement),
         },
       };
     },
+  );
+  app.patch(
+    '/:id/feedback-branding',
+    {
+      schema: {
+        tags: ['bookings'],
+        summary: 'Update passenger feedback branding for a booking',
+        params: idParamsSchema,
+        body: updateFeedbackBrandingSchema,
+        response: { 200: Type.Object({ data: feedbackBrandingSchema }) },
+      },
+    },
+    async (request) => ({
+      data: await options.bookingService.updateFeedbackBranding(
+        request.params.id,
+        request.body,
+        request.auth!.accountId,
+      ),
+    }),
   );
   app.patch(
     '/:id',

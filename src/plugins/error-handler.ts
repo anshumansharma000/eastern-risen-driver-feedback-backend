@@ -59,7 +59,13 @@ const errorHandlerPlugin: FastifyPluginAsync = async (app) => {
     }
 
     if (isValidationError(error)) {
-      const details = normalizeValidationDetails(error.validation, error.validationContext);
+      const details = normalizeValidationDetails(
+        error.validation,
+        request.routeOptions.url === '/api/v1/passenger/feedback/submissions' &&
+          error.validationContext === 'body'
+          ? ''
+          : error.validationContext,
+      );
       request.log.warn(
         {
           errorCode: 'REQUEST_VALIDATION_FAILED',

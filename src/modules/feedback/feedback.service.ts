@@ -38,10 +38,10 @@ export interface SubmitFeedbackInput {
   readonly clientSubmissionId: string;
   readonly questionnaireSnapshot: unknown;
   readonly respondent: {
-    readonly name: string;
+    readonly name?: string | null;
     readonly phone: string;
-    readonly email: string;
-    readonly bookingReference: string;
+    readonly email?: string | null;
+    readonly bookingReference?: string | null;
     readonly consentAccepted: true;
     readonly consentedAt: string;
   };
@@ -511,6 +511,9 @@ export class FeedbackService {
 
   async submit(token: string, input: SubmitFeedbackInput) {
     const phone = normalizeRespondentPhone(input.respondent.phone);
+    const name = input.respondent.name?.trim() || null;
+    const email = input.respondent.email?.trim().toLowerCase() || null;
+    const bookingReference = input.respondent.bookingReference?.trim() || null;
     const initial = await this.resolveHandoff(token, false);
     const candidate = await this.getEngagement(initial.engagementId);
     const phoneHash = this.encryptor.blindIndex(
@@ -568,12 +571,21 @@ export class FeedbackService {
         }
         const questionnaireSections = await this.loadQuestionnaireSections(handoff);
         if (
-          input.respondent.bookingReference.trim().toLowerCase() !==
-          engagement.bookingReference.trim().toLowerCase()
+          bookingReference !== null &&
+          bookingReference.toLowerCase() !== engagement.bookingReference.trim().toLowerCase()
         ) {
           throw new AppError({
             code: 'BOOKING_REFERENCE_MISMATCH',
             message: 'The booking reference does not match this engagement',
+            details: {
+              fields: [
+                {
+                  field: 'respondent.bookingReference',
+                  message: 'The booking reference does not match this booking',
+                  rule: 'match',
+                },
+              ],
+            },
             statusCode: 400,
           });
         }
@@ -621,14 +633,12 @@ export class FeedbackService {
             vendorId: engagement.vendorId,
             vendorNameSnapshot: engagement.vendorNameSnapshot,
             bookingReferenceSnapshot: engagement.bookingReference,
-            respondentName: input.respondent.name.trim(),
+            respondentName: name,
             respondentPhoneCiphertext: this.encryptor.encrypt(phone),
             respondentPhoneHash: phoneHash,
             allowMultipleSubmissions: handoff.allowMultipleSubmissions,
-            respondentEmailCiphertext: this.encryptor.encrypt(
-              input.respondent.email.trim().toLowerCase(),
-            ),
-            respondentBookingReference: input.respondent.bookingReference.trim(),
+            respondentEmailCiphertext: email ? this.encryptor.encrypt(email) : null,
+            respondentBookingReference: bookingReference,
             consentVersionId: handoff.consentVersionId,
             consentedAt: new Date(input.respondent.consentedAt),
             questionnaireVersionId: null,
@@ -834,6 +844,8 @@ export class FeedbackService {
       .select({
         ...getTableColumns(bookingDriverEngagements),
         bookingReference: bookings.bookingReference,
+        feedbackTitle: bookings.feedbackTitle,
+        feedbackLogo: bookings.feedbackLogo,
       })
       .from(bookingDriverEngagements)
       .innerJoin(bookings, eq(bookings.id, bookingDriverEngagements.bookingId))

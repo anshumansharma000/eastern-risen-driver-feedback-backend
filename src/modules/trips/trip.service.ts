@@ -474,7 +474,6 @@ export class TripService {
         shiftStartTime: drivers.shiftStartTime,
         shiftEndTime: drivers.shiftEndTime,
         timeZone: drivers.timeZone,
-        maxDailyDutyMinutes: drivers.maxDailyDutyMinutes,
       })
       .from(drivers)
       .innerJoin(authAccounts, eq(authAccounts.id, drivers.accountId))
@@ -627,20 +626,6 @@ export class TripService {
         ),
       )
       .limit(1);
-    const assignedTrips = await database
-      .select({
-        id: trips.id,
-        scheduledAt: trips.scheduledAt,
-        scheduledEndAt: trips.scheduledEndAt,
-      })
-      .from(trips)
-      .where(
-        and(
-          eq(trips.driverId, driver.id),
-          activeTrip,
-          excludedTripId ? ne(trips.id, excludedTripId) : undefined,
-        ),
-      );
 
     if (driverConflict[0]) {
       throw new AppError({
@@ -660,24 +645,6 @@ export class TripService {
       throw new AppError({
         code: 'DRIVER_ON_LEAVE',
         message: 'The selected driver is on leave during this trip',
-        statusCode: 409,
-      });
-    }
-
-    const dutyDate = localDateKey(schedule.scheduledAt, driver.timeZone);
-    const assignedMinutes = assignedTrips
-      .filter((trip) => localDateKey(trip.scheduledAt, driver.timeZone) === dutyDate)
-      .reduce(
-        (total, trip) =>
-          total + (trip.scheduledEndAt.getTime() - trip.scheduledAt.getTime()) / 60_000,
-        0,
-      );
-    const requestedMinutes =
-      (schedule.scheduledEndAt.getTime() - schedule.scheduledAt.getTime()) / 60_000;
-    if (assignedMinutes + requestedMinutes > driver.maxDailyDutyMinutes) {
-      throw new AppError({
-        code: 'DRIVER_DAILY_DUTY_LIMIT_EXCEEDED',
-        message: 'This trip would exceed the driver’s daily duty-hours limit',
         statusCode: 409,
       });
     }
@@ -955,9 +922,4 @@ function localDateTime(date: Date, timeZone: string) {
     day: value('day'),
     milliseconds: ((value('hour') * 60 + value('minute')) * 60 + value('second')) * 1000,
   };
-}
-
-function localDateKey(date: Date, timeZone: string): string {
-  const local = localDateTime(date, timeZone);
-  return `${local.year}-${local.month}-${local.day}`;
 }

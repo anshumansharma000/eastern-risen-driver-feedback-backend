@@ -11,6 +11,15 @@ export function normalizeRespondentPhone(value: string): string {
       code: 'RESPONDENT_PHONE_INVALID',
       message: 'Enter a valid phone number including its country code',
       statusCode: 400,
+      details: {
+        fields: [
+          {
+            field: 'respondent.phone',
+            message: 'Enter a valid phone number including its country code',
+            rule: 'format',
+          },
+        ],
+      },
     });
   }
   return phone;

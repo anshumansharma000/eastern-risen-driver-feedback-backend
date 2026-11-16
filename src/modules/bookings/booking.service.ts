@@ -1,4 +1,5 @@
 import { and, count, desc, eq, ne, sql, type SQL } from 'drizzle-orm';
+import sharp from 'sharp';
 import type { AppDatabase } from '../../database/client.js';
 import { commercialBookings } from '../core/persistence/commercial.schema.js';
 import {
@@ -195,9 +196,56 @@ export class BookingService {
     }
   }
 
+  async updateFeedbackBranding(
+    id: string,
+    input: { title?: string | null; logo?: string | null },
+    actorAccountId: string,
+  ) {
+    const logo = input.logo ? await normalizeFeedbackLogo(input.logo) : input.logo;
+    return this.db.transaction(async (tx) => {
+      const [booking] = await tx
+        .update(bookings)
+        .set({
+          ...(input.title !== undefined ? { feedbackTitle: input.title?.trim() || null } : {}),
+          ...(logo !== undefined ? { feedbackLogo: logo } : {}),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(bookings.id, id), ne(bookings.status, 'ARCHIVED')))
+        .returning({ title: bookings.feedbackTitle, logo: bookings.feedbackLogo });
+      if (!booking) {
+        const [existing] = await tx
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(eq(bookings.id, id));
+        if (existing) notEditable();
+        throw new AppError({
+          code: 'BOOKING_NOT_FOUND',
+          message: 'Booking was not found',
+          statusCode: 404,
+        });
+      }
+      await tx.insert(auditEvents).values({
+        actorAccountId,
+        action: 'BOOKING_UPDATED',
+        entityType: 'BOOKING',
+        entityId: id,
+        metadata: {
+          changedFields: Object.keys(input)
+            .map((field) => 'feedbackBranding.' + field)
+            .join(','),
+        },
+      });
+      return booking;
+    });
+  }
+
   async get(id: string) {
     const [booking] = await this.db
-      .select(bookingSelection)
+      .select({
+        ...bookingSelection,
+        feedbackTitle: bookings.feedbackTitle,
+        feedbackLogo: bookings.feedbackLogo,
+      })
       .from(bookings)
       .where(eq(bookings.id, id))
       .limit(1);
@@ -351,4 +399,28 @@ function mapBookingError(error: unknown): unknown {
     });
   }
   return error;
+}
+
+async function normalizeFeedbackLogo(dataUrl: string): Promise<string> {
+  try {
+    const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    if (bytes.length > 256 * 1024) throw new Error('Logo is too large');
+    const image = sharp(bytes, { limitInputPixels: 16_000_000, failOn: 'error' });
+    const { format } = await image.metadata();
+    if (format !== 'png' && format !== 'jpeg' && format !== 'webp') {
+      throw new Error('Unsupported logo format');
+    }
+    const logo = await image
+      .autoOrient()
+      .resize(480, 240, { fit: 'inside', withoutEnlargement: true })
+      .webp()
+      .toBuffer();
+    return 'data:image/webp;base64,' + logo.toString('base64');
+  } catch {
+    throw new AppError({
+      code: 'FEEDBACK_LOGO_INVALID',
+      message: 'Choose a valid PNG, JPEG, or WebP logo up to 256 KB.',
+      statusCode: 422,
+    });
+  }
 }

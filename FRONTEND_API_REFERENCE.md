@@ -609,8 +609,7 @@ Admin list query:
 Only `READY` trips are editable. Assignment also requires a future schedule,
 different pickup and destination, a unique booking reference, an active and
 assignment-enabled driver, an active vehicle, no driver/vehicle overlap, no
-overlapping driver leave, a schedule contained by the configured shift, and
-enough remaining duty minutes for the driver’s local calendar day. An
+overlapping driver leave, and a schedule contained by the configured shift. An
 outsourced driver also requires an active vendor.
 
 The admin feedback-link endpoint issues or reuses the trip's feedback handoff
@@ -666,7 +665,7 @@ Relevant assignment errors: `TRIP_CANNOT_BE_SCHEDULED_IN_PAST`,
 `INVALID_TRIP_SCHEDULE`, `TRIP_LOCATIONS_MUST_DIFFER`,
 `TRIP_BOOKING_REFERENCE_ALREADY_EXISTS`, `DRIVER_NOT_AVAILABLE_FOR_ASSIGNMENT`,
 `DRIVER_SCHEDULE_CONFLICT`, `VEHICLE_SCHEDULE_CONFLICT`, `DRIVER_ON_LEAVE`,
-`TRIP_OUTSIDE_DRIVER_SHIFT`, and `DRIVER_DAILY_DUTY_LIMIT_EXCEEDED`.
+and `TRIP_OUTSIDE_DRIVER_SHIFT`.
 
 Other relevant errors: `TRIP_NOT_FOUND`, `TRIP_NOT_EDITABLE`,
 `TRIP_CANNOT_START_FEEDBACK`, `ACTIVE_DRIVER_NOT_FOUND`,
@@ -897,10 +896,10 @@ interface SubmitFeedbackRequest {
   questionnaireVersionId: string;
   questionnaireSnapshot: PassengerContext['questionnaire'];
   respondent: {
-    name: string; // 1–200
+    name?: string | null; // trimmed, max 200; blank means absent
     phone: string; // canonical E.164
-    email: string; // valid email, max 320
-    bookingReference: string; // 1–100, must match trip ignoring case/outer whitespace
+    email?: string | null; // trimmed valid email when nonblank, max 320
+    bookingReference?: string | null; // trimmed, max 100; match authorized booking only when nonblank
     consentAccepted: true;
     consentedAt: string;
   };
@@ -910,6 +909,31 @@ interface SubmitFeedbackRequest {
   photoId?: string; // READY photo upload UUID; omit when the customer skips the photo
 }
 ```
+
+Mobile phone is the only required contact field. Name, email, and respondent-entered
+booking reference may be omitted, null, empty, or whitespace-only. Blank values are
+stored as absence; do not send placeholder identities or copy the context reference
+as though the passenger entered it. Phone normalization preserves international
+country codes and requires a valid E.164 result; the server never guesses +91.
+Explicit `consentAccepted: true` and a valid `consentedAt` remain required, with the
+privacy version taken exclusively from the authorized context. `/start` still takes
+no respondent body. The feedback token alone selects booking and engagement.
+
+Submission validation uses the existing error envelope with request ID and
+`error.details.fields: [{ field, message, rule }]`. Submission body paths have no
+`body.` prefix: for example `respondent.phone`, `respondent.email`,
+`respondent.bookingReference`, `respondent.consentAccepted`, and `answers.0.value`.
+Answer indices refer to the request array, not questionnaire display order. Missing
+required answers use `answers` because no request-array index exists. Display any
+unmapped fields in an error summary. Admin list/detail still return empty strings
+for absent respondent text, including `respondentName`; top-level `bookingReference`
+remains the actual booking's snapshot reference.
+
+Deploy migration 0031 and this API before enabling mobile-only clients in production;
+verify the deployed OpenAPI and a mobile-only submission against a test engagement.
+Existing full-field clients and queued payloads remain supported. Keep the original
+clientSubmissionId and payload for retries; a successful retry replays its receipt.
+See [the rollout notes](PASSENGER_FEEDBACK_API.md) for validation and release checks.
 
 ### Optional feedback photo
 

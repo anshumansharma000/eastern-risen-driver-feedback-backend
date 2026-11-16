@@ -141,7 +141,7 @@ function serializeSummary(item: {
   id: string;
   engagementId: string;
   bookingReference: string;
-  respondentName: string;
+  respondentName: string | null;
   driverId: string;
   driverName: string;
   driverSource: 'AGENCY' | 'OUTSOURCED';
@@ -157,7 +157,7 @@ function serializeSummary(item: {
     id: item.id,
     engagementId: item.engagementId,
     bookingReference: item.bookingReference,
-    respondentName: item.respondentName,
+    respondentName: item.respondentName ?? '',
     driver: {
       id: item.driverId,
       displayName: item.driverName,
@@ -178,10 +178,10 @@ function serializeDetail(result: Awaited<ReturnType<AdminFeedbackService['get']>
   return {
     ...serializeSummaryFromDetail(result),
     respondent: {
-      name: submission.respondentName,
+      name: submission.respondentName ?? '',
       phone: result.respondentPhone,
       email: result.respondentEmail,
-      bookingReference: submission.respondentBookingReference,
+      bookingReference: submission.respondentBookingReference ?? '',
     },
     engagement: result.engagement,
     trips: result.trips.map((trip) => ({

@@ -203,8 +203,7 @@ driver source, and outsourced vendor. A trip can be created only with an active
 vehicle and active driver; outsourced drivers also require an active vendor.
 Assignments reject past or invalid time ranges, duplicate booking references,
 same pickup/destination values, driver or vehicle overlaps, unavailable or
-on-leave drivers, trips outside configured shifts, and trips that exceed a
-driver's daily duty-minute limit.
+on-leave drivers, and trips outside configured shifts.
 
 Questionnaires use editable draft versions and immutable published versions.
 Replacing a draft's ordered question array supports adding, editing, reordering,

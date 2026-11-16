@@ -98,13 +98,13 @@ export const feedbackSubmissions = pgTable(
     vendorId: uuid('vendor_id').references(() => vendors.id, { onDelete: 'restrict' }),
     vendorNameSnapshot: text('vendor_name_snapshot'),
     bookingReferenceSnapshot: text('booking_reference_snapshot').notNull(),
-    respondentName: text('respondent_name').notNull(),
+    respondentName: text('respondent_name'),
     respondentPhoneCiphertext: text('respondent_phone_ciphertext').notNull(),
     // Legacy single-response submissions have no fingerprint. New responses always do.
     respondentPhoneHash: text('respondent_phone_hash'),
     allowMultipleSubmissions: boolean('allow_multiple_submissions').notNull().default(false),
-    respondentEmailCiphertext: text('respondent_email_ciphertext').notNull(),
-    respondentBookingReference: text('respondent_booking_reference').notNull(),
+    respondentEmailCiphertext: text('respondent_email_ciphertext'),
+    respondentBookingReference: text('respondent_booking_reference'),
     consentVersionId: uuid('consent_version_id')
       .notNull()
       .references(() => consentVersions.id, { onDelete: 'restrict' }),

@@ -93,6 +93,27 @@ describe('feedback answer validation', () => {
     expect(answers.map((answer) => answer.numericScore)).toEqual([5, 4]);
   });
 
+  it('uses the request index rather than question display order for field errors', () => {
+    try {
+      validateFeedbackAnswers(
+        [question({ displayOrder: 9 }), question({ id: 'question-2', displayOrder: 0 })],
+        [
+          { questionId: 'question-2', value: 4 },
+          { questionId: 'question-1', value: 99 },
+        ],
+      );
+      expect.fail('Expected answer validation to fail');
+    } catch (error) {
+      expect(error).toMatchObject({
+        details: {
+          fields: [
+            { field: 'answers.1.value', message: expect.any(String) as unknown, rule: 'answer' },
+          ],
+        },
+      });
+    }
+  });
+
   it('rejects missing, duplicate, and out-of-range answers', () => {
     expect(() => validateFeedbackAnswers([question({})], [])).toThrow(
       'Required questions are missing',

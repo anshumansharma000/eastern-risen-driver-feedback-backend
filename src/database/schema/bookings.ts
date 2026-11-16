@@ -13,6 +13,8 @@ export const bookings = pgTable(
       onDelete: 'restrict',
     }),
     tourName: text('tour_name'),
+    feedbackTitle: text('feedback_title'),
+    feedbackLogo: text('feedback_logo'),
     fileNumber: text('file_number'),
     passengerName: text('passenger_name').notNull(),
     passengerPhoneCiphertext: text('passenger_phone_ciphertext'),

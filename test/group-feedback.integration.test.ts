@@ -299,6 +299,85 @@ integration('group passenger feedback', () => {
       payload: body,
     });
 
+  it.each([undefined, null, '', '   '])(
+    'persists mobile-only offline feedback with optional values %s and replays its receipt',
+    async (value) => {
+      const { token, snapshot } = await prepare();
+      const input = payload(snapshot);
+      const body: SubmitFeedbackInput = {
+        ...input,
+        submissionMode: 'OFFLINE_SYNC',
+        respondent: {
+          phone: input.respondent.phone,
+          consentAccepted: true,
+          consentedAt: clock.toISOString(),
+          ...(value === undefined ? {} : { name: value, email: value, bookingReference: value }),
+        },
+      };
+      const accepted = await submit(token, body);
+      expect(accepted.statusCode, accepted.body).toBe(201);
+      const id = accepted.json<{ data: { id: string } }>().data.id;
+      const replay = await submit(token, body);
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json<{ data: unknown }>().data).toMatchObject({ id, replayed: true });
+      const [stored] = await database.db
+        .select()
+        .from(feedbackSubmissions)
+        .where(eq(feedbackSubmissions.id, id));
+      expect(stored).toMatchObject({
+        respondentName: null,
+        respondentEmailCiphertext: null,
+        respondentBookingReference: null,
+        bookingReferenceSnapshot: bookingReference,
+        consentVersionId: consentId,
+      });
+      const detail = await app.inject({
+        url: `/api/v1/admin/feedback/${id}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json<{ data: unknown }>().data).toMatchObject({
+        respondentName: '',
+        bookingReference,
+        respondent: { name: '', email: '', bookingReference: '' },
+      });
+      const listed = await app.inject({
+        url: '/api/v1/admin/feedback',
+        headers: { cookie: adminCookie },
+      });
+      expect(listed.statusCode, listed.body).toBe(200);
+      expect(listed.json<{ data: unknown }>().data).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id, respondentName: '' })]),
+      );
+      expect((await submit(token, { ...body, clientSubmissionId: randomUUID() })).statusCode).toBe(
+        409,
+      );
+    },
+  );
+
+  it('rejects a supplied mismatching reference and reports answer request-array indices', async () => {
+    const { token, snapshot } = await prepare();
+    const input = payload(snapshot);
+    const mismatch = await submit(token, {
+      ...input,
+      respondent: { ...input.respondent, bookingReference: 'OTHER-BOOKING' },
+    });
+    expect(mismatch.statusCode).toBe(400);
+    expect(
+      mismatch.json<{ error: { details: { fields: { field: string }[] } } }>().error.details
+        .fields[0]!.field,
+    ).toBe('respondent.bookingReference');
+    const invalid = await submit(token, {
+      ...input,
+      answers: input.answers.map((answer) => ({ ...answer, value: 999 })),
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(
+      invalid.json<{ error: { details: { fields: { field: string }[] } } }>().error.details
+        .fields[0]!.field,
+    ).toBe('answers.0.value');
+  });
+
   it('keeps the shared link usable for multiple travellers and counts each response in reports', async () => {
     const { token, snapshot, link } = await prepare();
     const [before] = await database.db
@@ -323,7 +402,16 @@ integration('group passenger feedback', () => {
           })
         ).statusCode,
       ).toBe(200);
-      expect((await submit(token, { ...payload(snapshot, phone), photoId })).statusCode).toBe(201);
+      const input = payload(snapshot, phone);
+      expect(
+        (
+          await submit(token, {
+            ...input,
+            photoId,
+            respondent: { phone, consentAccepted: true, consentedAt: clock.toISOString() },
+          })
+        ).statusCode,
+      ).toBe(201);
       expect(
         (await app.inject({ url: `${passenger}/context`, headers: headers(token) })).statusCode,
       ).toBe(200);

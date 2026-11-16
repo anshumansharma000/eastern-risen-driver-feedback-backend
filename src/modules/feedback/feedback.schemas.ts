@@ -1,4 +1,5 @@
 import { Type } from 'typebox';
+import { feedbackBrandingSchema } from '../bookings/booking.schemas.js';
 import { e164PhoneSchema } from '../../shared/http/phone.schemas.js';
 import {
   consentSchema,
@@ -35,6 +36,7 @@ export const issueFeedbackLinkBodySchema = Type.Object(
 );
 
 export const passengerContextSchema = Type.Object({
+  feedbackBranding: feedbackBrandingSchema,
   engagement: Type.Object({
     id: Type.String({ format: 'uuid' }),
     sequenceNumber: Type.Integer({ minimum: 1 }),
@@ -161,10 +163,16 @@ export const submitFeedbackBodySchema = Type.Object(
     questionnaireSnapshot: Type.Unknown(),
     respondent: Type.Object(
       {
-        name: Type.String({ minLength: 1, maxLength: 200 }),
+        name: Type.Optional(Type.Union([Type.String({ maxLength: 200 }), Type.Null()])),
         phone: Type.String({ minLength: 1, maxLength: 40 }),
-        email: Type.String({ format: 'email', maxLength: 320 }),
-        bookingReference: Type.String({ minLength: 1, maxLength: 100 }),
+        email: Type.Optional(
+          Type.Union([
+            Type.String({ format: 'email', maxLength: 320 }),
+            Type.String({ pattern: '^\\s*$' }),
+            Type.Null(),
+          ]),
+        ),
+        bookingReference: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
         consentAccepted: Type.Literal(true),
         consentedAt: Type.String({ format: 'date-time' }),
       },

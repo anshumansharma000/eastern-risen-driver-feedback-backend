@@ -226,7 +226,9 @@ export class AdminFeedbackService {
           .filter((score): score is number => score !== null),
       ),
       respondentPhone: this.encryptor.decrypt(row.submission.respondentPhoneCiphertext),
-      respondentEmail: this.encryptor.decrypt(row.submission.respondentEmailCiphertext),
+      respondentEmail: row.submission.respondentEmailCiphertext
+        ? this.encryptor.decrypt(row.submission.respondentEmailCiphertext)
+        : '',
     };
   }
 

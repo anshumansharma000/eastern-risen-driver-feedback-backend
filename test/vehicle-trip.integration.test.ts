@@ -721,15 +721,24 @@ integration('vehicle and trip APIs', () => {
         maxDailyDutyMinutes: 90,
       },
     });
-    const dutyLimit = await create({
+    const overDutyLimit = await create({
       ...base,
       vehicleId: businessVehicleId,
       scheduledAt: '2031-08-10T05:30:00.000Z',
       scheduledEndAt: '2031-08-10T06:15:00.000Z',
     });
-    expect(dutyLimit.statusCode).toBe(409);
-    expect(dutyLimit.json()).toMatchObject({
-      error: { code: 'DRIVER_DAILY_DUTY_LIMIT_EXCEEDED' },
+    expect(overDutyLimit.statusCode, overDutyLimit.body).toBe(201);
+    const overDutyLimitTripId = overDutyLimit.json<{ data: { id: string } }>().data.id;
+    const updatedEndAt = '2031-08-10T06:30:00.000Z';
+    const editOverDutyLimit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/trips/${overDutyLimitTripId}`,
+      headers: { cookie: adminCookie },
+      payload: { scheduledEndAt: updatedEndAt },
+    });
+    expect(editOverDutyLimit.statusCode, editOverDutyLimit.body).toBe(200);
+    expect(editOverDutyLimit.json()).toMatchObject({
+      data: { scheduledEndAt: updatedEndAt },
     });
     await app.inject({
       method: 'PATCH',

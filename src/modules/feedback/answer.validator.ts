@@ -18,14 +18,18 @@ export function validateFeedbackAnswers(
   const activeQuestions = questions.filter((question) => question.status === 'ACTIVE');
   const questionsById = new Map(activeQuestions.map((question) => [question.id, question]));
 
-  if (new Set(inputs.map((answer) => answer.questionId)).size !== inputs.length) {
-    invalid('A question cannot be answered more than once');
+  const seen = new Set<string>();
+  for (const [index, answer] of inputs.entries()) {
+    if (seen.has(answer.questionId))
+      invalid('A question cannot be answered more than once', `answers.${index}.questionId`);
+    seen.add(answer.questionId);
   }
 
-  const answers = inputs.map((input) => {
+  const answers = inputs.map((input, index) => {
     const question = questionsById.get(input.questionId);
-    if (!question) invalid('An answer references an unavailable question');
-    const normalized = normalizeAnswer(question, input.value);
+    if (!question)
+      invalid('An answer references an unavailable question', `answers.${index}.questionId`);
+    const normalized = normalizeAnswerAtIndex(question, input.value, index);
     return {
       versionQuestionId: question.id,
       questionStableKey: question.stableKey,
@@ -118,6 +122,20 @@ function normalizeAnswer(question: FeedbackQuestion, value: unknown) {
   };
 }
 
-function invalid(message: string): never {
-  throw new AppError({ code: 'FEEDBACK_ANSWERS_INVALID', message, statusCode: 400 });
+function normalizeAnswerAtIndex(question: FeedbackQuestion, value: unknown, index: number) {
+  try {
+    return normalizeAnswer(question, value);
+  } catch (error) {
+    if (error instanceof AppError) invalid(error.message, `answers.${index}.value`);
+    throw error;
+  }
+}
+
+function invalid(message: string, field = 'answers'): never {
+  throw new AppError({
+    code: 'FEEDBACK_ANSWERS_INVALID',
+    message,
+    statusCode: 400,
+    details: { fields: [{ field, message, rule: 'answer' }] },
+  });
 }

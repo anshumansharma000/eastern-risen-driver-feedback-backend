@@ -82,9 +82,31 @@ export const bookingSchema = Type.Object({
 });
 
 export const bookingResponseSchema = Type.Object({ data: bookingSchema });
+export const feedbackBrandingSchema = Type.Object({
+  title: Type.Union([Type.String(), Type.Null()]),
+  logo: Type.Union([Type.String(), Type.Null()]),
+});
+
+export const updateFeedbackBrandingSchema = Type.Object(
+  {
+    title: Type.Optional(Type.Union([Type.String({ maxLength: 120 }), Type.Null()])),
+    logo: Type.Optional(
+      Type.Union([
+        Type.String({
+          maxLength: 350_000,
+          pattern: '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$',
+        }),
+        Type.Null(),
+      ]),
+    ),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+
 export const bookingDetailResponseSchema = Type.Object({
   data: Type.Object({
     ...bookingSchema.properties,
+    feedbackBranding: feedbackBrandingSchema,
     engagements: Type.Array(engagementSchema),
   }),
 });

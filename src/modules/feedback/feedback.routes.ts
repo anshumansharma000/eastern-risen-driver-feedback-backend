@@ -58,6 +58,10 @@ export const feedbackRoutes: FastifyPluginAsyncTypebox<FeedbackRouteOptions> = a
             effectiveAt: context.consent.effectiveAt.toISOString(),
             retiredAt: context.consent.retiredAt?.toISOString() ?? null,
           },
+          feedbackBranding: {
+            title: context.engagement.feedbackTitle ?? null,
+            logo: context.engagement.feedbackLogo ?? null,
+          },
           completion: {
             agencyName: context.settings.agencyName,
             timezone: context.settings.timezone,
@@ -150,6 +154,17 @@ export const feedbackRoutes: FastifyPluginAsyncTypebox<FeedbackRouteOptions> = a
     '/submissions',
     {
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      preValidation: async (request) => {
+        // Normalize before JSON-schema validation so blank optional email is absence.
+        const body = request.body as { respondent?: Record<string, unknown> } | null;
+        const respondent = body?.respondent;
+        if (!respondent || typeof respondent !== 'object') return;
+        for (const key of ['name', 'email', 'bookingReference']) {
+          if (typeof respondent[key] === 'string') {
+            respondent[key] = respondent[key].trim() || null;
+          }
+        }
+      },
       schema: {
         tags: ['passenger feedback'],
         summary: 'Submit or idempotently synchronize passenger feedback',
