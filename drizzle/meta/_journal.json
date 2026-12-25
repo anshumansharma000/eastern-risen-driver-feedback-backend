@@ -232,6 +232,13 @@
       "when": 1794417017363,
       "tag": "0032_feedback_branding",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798183382957,
+      "tag": "0033_whatsapp",
+      "breakpoints": true
     }
   ]
 }

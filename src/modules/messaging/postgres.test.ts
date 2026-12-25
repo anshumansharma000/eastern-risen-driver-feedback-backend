@@ -1,0 +1,65 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { it, expect, vi } from 'vitest';
+import * as schema from '../../database/schema/index.js';
+import { createFieldEncryptor } from '../../shared/security/field-encryption.js';
+import { twilioConfig } from './twilio.js';
+import { MessagingService } from './service.js';
+
+it.skipIf(!process.env.TEST_DATABASE_URL)(
+  'migrates an isolated schema and serializes concurrent invitation requests',
+  async () => {
+    const namespace = 'wa_' + randomUUID().replaceAll('-', '');
+    const pool = new Pool({
+      connectionString: process.env.TEST_DATABASE_URL!,
+      options: '-c search_path=' + namespace,
+    });
+    try {
+      await pool.query('CREATE SCHEMA ' + namespace);
+      await pool.query(
+        await readFile(new URL('../../../drizzle/0033_whatsapp.sql', import.meta.url), 'utf8'),
+      );
+      vi.stubEnv('TWILIO_ACCOUNT_SID', 'AC' + '1'.repeat(32));
+      vi.stubEnv('TWILIO_AUTH_TOKEN', 'test');
+      vi.stubEnv('TWILIO_WHATSAPP_FROM', '+12025550100');
+      vi.stubEnv('TWILIO_FEEDBACK_SID', 'HX' + '1'.repeat(32));
+      vi.stubEnv('TWILIO_GROUP_FEEDBACK_SID', 'HX' + '2'.repeat(32));
+      vi.stubEnv('TWILIO_PUBLIC_ORIGIN', 'https://api.example.org');
+      const request = vi.fn(async () => Response.json({ sid: 'SM1' }));
+      vi.stubGlobal('fetch', request);
+      const service = new MessagingService(
+        drizzle({ client: pool, schema }),
+        createFieldEncryptor(Buffer.alloc(32)),
+        twilioConfig(),
+      );
+      const input = {
+        actor: randomUUID(),
+        engagement: randomUUID(),
+        name: 'Test',
+        token: 'example',
+        phone: '+12025550101',
+        group: false,
+      };
+      expect((await service.settings()).enabled).toBe(false);
+      await service.save(input.actor, true, 'direct');
+      const outcomes = await Promise.all(
+        [1, 2].map(() => service.send({ ...input, id: randomUUID() })),
+      );
+      expect(outcomes.filter((x) => x.duplicate)).toHaveLength(1);
+      expect(request).toHaveBeenCalledTimes(1);
+      const [row] = await service.logs(input.engagement);
+      await service.update(row!.id, { sid: 'SM1', status: 'delivered', error: null });
+      await service.update(row!.id, { sid: 'SM1', status: 'sent', error: null });
+      expect(await service.logs(input.engagement)).toMatchObject([
+        { suffix: '0101', status: 'delivered' },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await pool.query('DROP SCHEMA IF EXISTS ' + namespace + ' CASCADE');
+      await pool.end();
+    }
+  },
+);

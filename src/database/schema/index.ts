@@ -21,3 +21,4 @@ export * from './timeline.js';
 export * from '../../modules/core/persistence/inquiries.schema.js';
 
 export * from '../../modules/core/persistence/announcements.schema.js';
+export * from './messaging.js';

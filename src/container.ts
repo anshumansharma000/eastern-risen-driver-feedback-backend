@@ -1,3 +1,4 @@
+import { MessagingService } from './modules/messaging/service.js';
 import { TimelineService } from './modules/timeline/timeline.service.js';
 import { CustomerService } from './modules/customer/customer.service.js';
 import { createSharedCatalogAdapter } from './shared/catalog/core-catalog.adapter.js';
@@ -35,6 +36,7 @@ export interface ApplicationServices {
   readonly profileService: ProfileService;
   readonly analyticsService: AnalyticsService;
   readonly adminFeedbackService: AdminFeedbackService;
+  readonly messagingService?: MessagingService;
   readonly guards: AuthGuards;
   readonly driverService: DriverService;
   readonly engagementService: EngagementService;
@@ -106,6 +108,7 @@ export function createApplicationServices(db: AppDatabase, config: AppConfig): A
     authService,
     bookingService: new BookingService(db, encryptor),
     profileService: new ProfileService(db, passwordHasher),
+    messagingService: new MessagingService(db, encryptor, config.twilio),
     guards,
     driverService: new DriverService(db, passwordHasher),
     engagementService,

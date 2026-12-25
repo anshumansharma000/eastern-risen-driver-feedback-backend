@@ -1,3 +1,4 @@
+import { messagingRoutes } from './modules/messaging/routes.js';
 import {
   adminTimelineRoutes,
   driverTimelineRoutes,
@@ -143,6 +144,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   if (options.services) {
+    if (options.services.messagingService)
+      await app.register(messagingRoutes, { services: options.services });
     await app.register(adminTimelineRoutes, {
       prefix: '/api/v1/admin/timeline',
       timelineService: options.services.timelineService,

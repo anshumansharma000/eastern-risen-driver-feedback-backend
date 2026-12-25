@@ -1,3 +1,4 @@
+import { twilioConfig } from '../modules/messaging/twilio.js';
 import type { CustomerMailConfig } from '../shared/mail/types.js';
 import type { ConnectionOptions } from 'node:tls';
 import { resolveDatabaseConnection, type DatabaseSslMode } from './database-connection.js';
@@ -24,6 +25,7 @@ export interface AppConfig {
   readonly paymentReconciliationWorkerEnabled: boolean;
   readonly paymentReconciliationPollIntervalMs: number;
   readonly customerAccountUrl: string | null;
+  readonly twilio: ReturnType<typeof twilioConfig>;
   readonly customerMail: CustomerMailConfig | null;
   readonly customerMailWorkerEnabled: boolean;
   readonly customerMailPollIntervalMs: number;
@@ -181,6 +183,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     customerAccountUrl: environment.CUSTOMER_ACCOUNT_URL
       ? customerUrl('CUSTOMER_ACCOUNT_URL', environment.CUSTOMER_ACCOUNT_URL, nodeEnv)
       : null,
+    twilio: twilioConfig(environment),
     customerMail: customerMailConfig(environment, nodeEnv),
     customerMailWorkerEnabled: parseBoolean(
       'CUSTOMER_MAIL_WORKER_ENABLED',
