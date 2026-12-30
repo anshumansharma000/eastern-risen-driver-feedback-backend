@@ -46,7 +46,12 @@ export const adminTimelineRoutes: FastifyPluginAsyncTypebox<Options> = async (ap
     },
     async (req) =>
       presentPromise(
-        service.overview(req.query.page ?? 1, req.query.pageSize ?? 25, req.query.bookingId),
+        service.overview(
+          req.query.page ?? 1,
+          req.query.pageSize ?? 25,
+          req.query.bookingId,
+          req.query.priority,
+        ),
       ),
   );
   app.get(

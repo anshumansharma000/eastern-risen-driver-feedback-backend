@@ -21,6 +21,9 @@ recompute fingerprints alongside re-encrypting stored phone numbers.
 Use either of these new endpoints with the usual authenticated session cookie:
 
 - `POST /api/v1/admin/engagements/:id/feedback-link`
+- `GET /api/v1/driver/engagements` includes `feedbackMode` on each list item.
+  It reports `allowMultipleSubmissions` (false before a link is issued) and
+  `locked` (true outside READY). Listing never creates or renews links.
 - `POST /api/v1/driver/engagements/:id/feedback-link` (assigned driver only)
 
 Request:

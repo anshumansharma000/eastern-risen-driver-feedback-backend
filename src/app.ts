@@ -39,6 +39,7 @@ import {
 } from './modules/questionnaires/questionnaire.routes.js';
 import { settingsRoutes } from './modules/settings/settings.routes.js';
 import { adminTripRoutes, driverTripRoutes } from './modules/trips/trip.routes.js';
+import { uxMetricsRoutes } from './modules/ux-metrics/ux-metrics.routes.js';
 import { vehicleRoutes } from './modules/vehicles/vehicle.routes.js';
 import { vendorRoutes } from './modules/vendors/vendor.routes.js';
 import errorHandlerPlugin from './plugins/error-handler.js';
@@ -48,6 +49,7 @@ import responseContractPlugin from './plugins/response-contract.js';
 export interface BuildAppOptions {
   readonly databaseHealthCheck?: () => Promise<void>;
   readonly exposeDocs?: boolean;
+  readonly uxMetricsEnabled?: boolean;
   readonly logger?: FastifyServerOptions['logger'];
   readonly services?: ApplicationServices;
   readonly allowedOrigins?: readonly string[];
@@ -142,6 +144,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     prefix: '/health',
     ...(options.databaseHealthCheck ? { databaseHealthCheck: options.databaseHealthCheck } : {}),
   });
+
+  if (options.uxMetricsEnabled ?? process.env.UX_METRICS_ENABLED === 'true') {
+    await app.register(uxMetricsRoutes);
+  }
 
   if (options.services) {
     if (options.services.messagingService)

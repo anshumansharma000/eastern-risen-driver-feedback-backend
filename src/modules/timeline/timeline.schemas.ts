@@ -14,6 +14,7 @@ export const overviewQuery = Type.Object({
   page: paging.properties.page,
   pageSize: paging.properties.pageSize,
   bookingId: Type.Optional(uuid),
+  priority: Type.Optional(Type.Literal('operational')),
 });
 export const linkBody = Type.Object(
   { expiresAt: Type.Optional(time), regenerate: Type.Optional(Type.Boolean()) },

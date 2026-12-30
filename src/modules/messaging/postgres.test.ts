@@ -89,6 +89,20 @@ it.skipIf(!process.env.TEST_DATABASE_URL)(
       );
       expect(body.get('To')).toBe('whatsapp:' + input.phone);
       expect(await service.logs(issued.id)).toMatchObject([{ suffix: '0101', status: 'queued' }]);
+      const bookingId = randomUUID();
+      const driverId = randomUUID();
+      await pool.query(
+        'CREATE TABLE feedback_driver_booking_links (id uuid, booking_id uuid, driver_id uuid)',
+      );
+      await pool.query('INSERT INTO feedback_driver_booking_links VALUES ($1, $2, $3)', [
+        issued.id,
+        bookingId,
+        driverId,
+      ]);
+      expect(await service.latestDriverInvitations(bookingId)).toMatchObject([
+        { driverId, suffix: '0101', status: 'queued' },
+      ]);
+      expect(await service.latestDriverInvitations(randomUUID())).toEqual([]);
       const [prior] = await service.logs(issued.id);
       driver.issueDriverLink.mockClear();
       await expect(service.send({ ...driver, id: prior!.id })).rejects.toMatchObject({

@@ -169,7 +169,13 @@ it('only issues the assigned driver link after admin, settings, consent and reci
       },
     },
     driverService: { get: vi.fn(async () => ({ phone })) },
-    messagingService: { settings: async () => settings, send },
+    messagingService: {
+      settings: async () => settings,
+      send,
+      latestDriverInvitations: vi.fn(async () => [
+        { driverId, suffix: '0101', status: 'delivered', createdAt: '2026-01-01T00:00:00Z' },
+      ]),
+    },
     timelineService: { issueLinkWithNames: issueLink },
   };
   await app.register(messagingRoutes, { services: services as unknown as ApplicationServices });
@@ -184,6 +190,13 @@ it('only issues the assigned driver link after admin, settings, consent and reci
   const post = (body = payload, cookie = 'test') =>
     app.inject({ method: 'POST', url, payload: body, headers: { cookie } });
   try {
+    const history = '/api/v1/admin/timeline/bookings/' + bookingId + '/driver-whatsapp-status';
+    expect((await app.inject({ method: 'GET', url: history })).statusCode).toBe(403);
+    const result = await app.inject({ method: 'GET', url: history, headers: { cookie: 'test' } });
+    expect(result.json<{ data: unknown }>().data).toEqual([
+      { driverId, suffix: '0101', status: 'delivered', createdAt: '2026-01-01T00:00:00Z' },
+    ]);
+    expect(services.messagingService.latestDriverInvitations).toHaveBeenCalledWith(bookingId);
     expect((await post(payload, '')).statusCode).toBe(403);
     expect((await post()).statusCode).toBe(409);
     settings.enabled = true;

@@ -89,15 +89,16 @@ expiry is in the past, provide an explicit future expiry.
 ### WhatsApp driver links
 
 Use the existing WhatsApp migration `0033_whatsapp.sql`, sender and feedback settings.
-After WhatsApp approval, set `TWILIO_DRIVER_TRIP_SID` to
-`HX9f260950235cd7de58dc0a37e210db0b` for the English Utility template
-`eastern_risen_driver_trip_v1`. Deploy the SID and the three-variable sender together.
+Submit the revised English Utility template below for WhatsApp approval.
+Set `TWILIO_DRIVER_TRIP_SID` to the new approved template SID. The existing
+`eastern_risen_driver_trip_v1` template says the trip has started and requires
+replacement to use the revised copy. The three-variable sender works with both.
 The server supplies the assigned driver's display name in `{{1}}`, the booking's
 passenger name in `{{2}}` and the complete driver URL with its private fragment
 in `{{3}}`. Use a fictitious link for template samples.
 
 ```text
-Hi {{1}}, your trip with {{2}} has started. Open this link to update your trip status {{3}}. Use this link for further updates in this trip. Don't share the link with others.
+Hi {{1}}, Use this private link to view and update your assigned trips with {{2}}. Please keep it confidential. {{3}}
 ```
 
 `GET /api/v1/admin/messaging/settings` includes `driverConfigured` for the driver
@@ -110,6 +111,13 @@ The response is `{ "data": { "status": "queued", "duplicate": false } }`.
 A reused request ID returns 409 before issuing access. A new request for the same
 link and recipient returns the previous status with `duplicate: true` unless the
 previous send failed or was undelivered. Never retry an uncertain send automatically.
+
+Admins can fetch `GET /api/v1/admin/timeline/bookings/:bookingId/driver-whatsapp-status`.
+The response contains a `data` array with the most recent direct request per
+driver for this booking, including previous links. Each entry includes
+`driverId`, the last four digits of the recipient number (`suffix`), the
+request time (`createdAt`) and the latest provider `status`. Manual shares are
+outside this history. A queued or sent message still awaits delivery.
 
 ### Progress overrides
 
@@ -181,6 +189,12 @@ Event time must not be after recorded time or earlier than booking start minus
 24 hours; recorded time permits five minutes of clock skew into the future.
 Timeline ordering is occurred time, receipt time, then ID. The admin overview's
 latest update uses receipt time so a newly synced older event is visible.
+The admin trips overview defaults to newest scheduled time first. Use
+`priority=operational` to rank overdue trips, in-progress or currently scheduled
+trips, remaining trips today (Asia/Kolkata), later trips, finished trips and
+inactive bookings in that order. Within each group, earlier departures come
+first. Only active bookings can report `readyToClose`.
+
 `backdated` indicates an event occurred over one minute before recording.
 Use agency timezone for display; API timestamps retain UTC offsets.
 

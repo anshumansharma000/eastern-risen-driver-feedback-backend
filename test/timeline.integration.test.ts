@@ -893,6 +893,20 @@ integration('feedback-product driver timeline and booking links', () => {
       ),
     ).rejects.toMatchObject({ code: 'TRIP_ASSIGNMENT_CHANGED' });
   });
+  it('prioritises overdue trips before pagination only for operational views', async () => {
+    const [trip] = await database.db.select().from(trips).where(eq(trips.id, tripId));
+    clock = new Date(trip!.scheduledEndAt.getTime() + 1);
+    const url = `/api/v1/admin/timeline/trips?bookingId=${bookingId}&pageSize=1`;
+    const get = (query: string) =>
+      app.inject({ url: url + query, headers: { cookie: adminCookie } });
+    expect((await get('')).json()).toMatchObject({ data: [{ tripId: otherTripId }] });
+    expect((await get('&priority=operational')).json()).toMatchObject({ data: [{ tripId }] });
+    expect((await get('&priority=invalid')).statusCode).toBe(400);
+    expect(
+      (await app.inject({ url: url + '&priority=operational', headers: { cookie: driverCookie } }))
+        .statusCode,
+    ).toBe(403);
+  });
   it('denies inactive drivers and exposes readiness only when every active trip is completed', async () => {
     await post(event({ type: 'TRIP_COMPLETED' }));
     const before = await services.timelineService.overview(1, 100, bookingId);
@@ -906,6 +920,16 @@ integration('feedback-product driver timeline and booking links', () => {
         (t) => t.readyToClose,
       ),
     ).toBe(true);
+    await database.db
+      .update(bookings)
+      .set({ status: 'COMPLETED' })
+      .where(eq(bookings.id, bookingId));
+    expect(
+      (await services.timelineService.overview(1, 100, bookingId)).data.every(
+        (t) => !t.readyToClose,
+      ),
+    ).toBe(true);
+    await database.db.update(bookings).set({ status: 'ACTIVE' }).where(eq(bookings.id, bookingId));
     await database.db
       .update(authAccounts)
       .set({ status: 'DEACTIVATED' })

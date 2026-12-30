@@ -64,7 +64,17 @@ export const engagementSchema = Type.Object({
 
 export const engagementResponseSchema = Type.Object({ data: engagementSchema });
 export const engagementListResponseSchema = Type.Object({
-  data: Type.Array(engagementSchema),
+  data: Type.Array(
+    Type.Object({
+      ...engagementSchema.properties,
+      feedbackMode: Type.Optional(
+        Type.Object({
+          allowMultipleSubmissions: Type.Boolean(),
+          locked: Type.Boolean(),
+        }),
+      ),
+    }),
+  ),
   pagination: Type.Object({
     page: Type.Integer(),
     pageSize: Type.Integer(),

@@ -639,6 +639,35 @@ integration('group passenger feedback', () => {
         .where(eq(feedbackSubmissions.engagementId, engagementId)),
     ).toHaveLength(1);
   });
+  it('lists collection mode without issuing a link or exposing another driver’s engagement', async () => {
+    const list = async () => {
+      const response = await app.inject({
+        url: '/api/v1/driver/engagements',
+        headers: { cookie: driverCookie },
+      });
+      expect(response.statusCode).toBe(200);
+      const items = response.json<{ data: { id: string }[] }>().data;
+      expect(items.some((item) => item.id === otherEngagementId)).toBe(false);
+      return items.find((item) => item.id === engagementId);
+    };
+    expect(await list()).toMatchObject({
+      feedbackMode: { allowMultipleSubmissions: false, locked: false },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(feedbackHandoffs)
+        .where(eq(feedbackHandoffs.engagementId, engagementId)),
+    ).toHaveLength(0);
+    await generate(engagementId, { allowMultipleSubmissions: true });
+    expect(await list()).toMatchObject({
+      feedbackMode: { allowMultipleSubmissions: true, locked: false },
+    });
+    await prepare();
+    expect(await list()).toMatchObject({
+      feedbackMode: { allowMultipleSubmissions: true, locked: true },
+    });
+  });
   it('allows mode selection before starting, preserves URL/expiry, and enforces driver ownership', async () => {
     const single = await generate(engagementId, {});
     const group = await generate(

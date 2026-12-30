@@ -225,3 +225,24 @@ configure the signed notification URL. Monitor `PAYMENT_RECONCILIATION_FAILED` a
 stale checks, queue failures and review flags. Review cases do not automatically
 refund or apply additional money. Notification records store only hashes and order
 identities; raw customer/payment payloads are not persisted.
+
+## Optional usability measurements
+
+Set `UX_METRICS_ENABLED=true` on the API before building the frontend with
+`NEXT_PUBLIC_UX_METRICS_ENABLED=true`. Both flags default to off. The API
+requires info-level logging to collect events. Disable the frontend flag and
+rebuild to stop sending measurements. Disable the API flag to remove the
+endpoint. No migration is required.
+
+`POST /api/v1/ux-metrics` accepts JSON with an allowlisted `event` and an optional
+`durationBucket`. For example, `{"event":"feedback_submitted","durationBucket":"30_59s"}`
+returns HTTP 204. The endpoint uses the existing origin checks and limits
+requests to 60 per minute per IP. No query parameters, identifiers, feedback
+contents or free text belong in the payload.
+
+Count the structured `uxMetric.event` log fields and group by
+`uxMetric.durationBucket` to estimate completion times. Compare stage counts
+over the same reporting period. These are approximate counts of client events,
+not unique travellers or verified submissions. The API stores no metrics in
+the database. Routine HTTP request logs remain subject to existing retention
+and redaction settings.

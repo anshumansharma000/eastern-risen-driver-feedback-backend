@@ -1,5 +1,6 @@
 import { eq, desc, sql } from 'drizzle-orm';
 import type { AppDatabase } from '../../database/client.js';
+import { driverBookingLinks } from '../../database/schema/timeline.js';
 import {
   whatsappSettings as settings,
   whatsappMessages as messages,
@@ -78,6 +79,20 @@ export class MessagingService {
       .where(eq(messages.engagement, engagement))
       .orderBy(desc(messages.createdAt))
       .limit(50);
+  }
+  async latestDriverInvitations(bookingId: string) {
+    // Driver invitations use the issued link ID as their message scope.
+    return this.db
+      .selectDistinctOn([driverBookingLinks.driverId], {
+        driverId: driverBookingLinks.driverId,
+        suffix: messages.suffix,
+        status: messages.status,
+        createdAt: messages.createdAt,
+      })
+      .from(driverBookingLinks)
+      .innerJoin(messages, eq(messages.engagement, driverBookingLinks.id))
+      .where(eq(driverBookingLinks.bookingId, bookingId))
+      .orderBy(driverBookingLinks.driverId, desc(messages.createdAt), desc(messages.id));
   }
   async update(id: string, outcome: Outcome) {
     await this.db.transaction(async (tx) => {

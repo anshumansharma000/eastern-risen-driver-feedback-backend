@@ -742,11 +742,15 @@ export class TimelineService {
     });
   }
 
-  async overview(page: number, pageSize: number, bookingId?: string) {
+  async overview(page: number, pageSize: number, bookingId?: string, priority?: 'operational') {
     const condition = and(
       ne(trips.status, 'ARCHIVED'),
       bookingId ? eq(trips.bookingId, bookingId) : undefined,
     );
+    const order =
+      priority === 'operational'
+        ? this.operationalOrder()
+        : [desc(trips.scheduledAt), asc(trips.id)];
     const data = await this.db
       .select({
         tripId: trips.id,
@@ -767,17 +771,31 @@ export class TimelineService {
           string,
           unknown
         > | null>`(select json_build_object('id',e.id,'type',e.type,'occurredAt',e.occurred_at,'receivedAt',e.received_at,'driverName',e.driver_name_snapshot) from feedback_timeline_events e where e.trip_id = ${trips.id} order by e.received_at desc,e.id desc limit 1)`,
-        readyToClose: sql<boolean>`exists(select 1 from trips t where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED') and not exists(select 1 from trips t left join feedback_trip_progress p on p.trip_id = t.id where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED' and coalesce(p.status,'UNKNOWN') not in ('COMPLETED','CANCELLED'))`,
+        readyToClose: sql<boolean>`${bookings.status} = 'ACTIVE' and exists(select 1 from trips t where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED') and not exists(select 1 from trips t left join feedback_trip_progress p on p.trip_id = t.id where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED' and coalesce(p.status,'UNKNOWN') not in ('COMPLETED','CANCELLED'))`,
       })
       .from(trips)
       .innerJoin(bookings, eq(bookings.id, trips.bookingId))
       .leftJoin(timelineProgress, eq(timelineProgress.tripId, trips.id))
       .where(condition)
-      .orderBy(desc(trips.scheduledAt), asc(trips.id))
+      .orderBy(...order)
       .limit(pageSize)
       .offset((page - 1) * pageSize);
     const [total] = await this.db.select({ count: count() }).from(trips).where(condition);
     return { data, pagination: { page, pageSize, total: total!.count } };
+  }
+
+  private operationalOrder() {
+    const now = this.now().toISOString();
+    const rank = sql`case
+      when ${bookings.status} <> 'ACTIVE' then 5
+      when ${timelineProgress.status} in ('COMPLETED', 'CANCELLED') then 4
+      when ${trips.scheduledEndAt} <= ${now}::timestamptz then 0
+      when ${timelineProgress.status} = 'IN_PROGRESS' or ${trips.scheduledAt} <= ${now}::timestamptz then 1
+      when (${trips.scheduledAt} at time zone 'Asia/Kolkata')::date =
+           (${now}::timestamptz at time zone 'Asia/Kolkata')::date then 2
+      else 3
+    end`;
+    return [asc(rank), asc(trips.scheduledAt), asc(trips.id)];
   }
 
   async setProgress(tripId: string, status: OperationalStatus, reason: string, accountId: string) {

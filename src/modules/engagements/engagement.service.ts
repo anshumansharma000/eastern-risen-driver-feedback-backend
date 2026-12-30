@@ -93,9 +93,13 @@ export class EngagementService {
     const offset = (input.page - 1) * input.pageSize;
     const [engagements, [total]] = await Promise.all([
       this.db
-        .select(engagementSelection)
+        .select({
+          ...engagementSelection,
+          allowMultipleSubmissions: feedbackHandoffs.allowMultipleSubmissions,
+        })
         .from(bookingDriverEngagements)
         .innerJoin(bookings, eq(bookings.id, bookingDriverEngagements.bookingId))
+        .leftJoin(feedbackHandoffs, eq(feedbackHandoffs.engagementId, bookingDriverEngagements.id))
         .where(filter)
         .orderBy(
           input.bookingId

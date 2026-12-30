@@ -2,7 +2,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import type { ApplicationServices } from '../../container.js';
-import { linkBody, pairParams } from '../timeline/timeline.schemas.js';
+import { bookingParams, linkBody, pairParams } from '../timeline/timeline.schemas.js';
 import { idParamsSchema } from '../vendors/vendor.schemas.js';
 import { e164PhoneSchema } from '../../shared/http/phone.schemas.js';
 import { callbackPath, verifyCallback } from './twilio.js';
@@ -61,6 +61,11 @@ export const messagingRoutes: FastifyPluginAsyncTypebox<{ services: ApplicationS
       admin.get('/messaging/logs', { schema: { querystring: idParamsSchema } }, async (req) => ({
         data: await service.logs(req.query.id),
       }));
+      admin.get(
+        '/timeline/bookings/:bookingId/driver-whatsapp-status',
+        { schema: { params: bookingParams } },
+        async (req) => ({ data: await service.latestDriverInvitations(req.params.bookingId) }),
+      );
       admin.post(
         '/timeline/bookings/:bookingId/drivers/:driverId/send-whatsapp',
         {

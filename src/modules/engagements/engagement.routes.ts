@@ -185,7 +185,13 @@ export const driverEngagementRoutes: FastifyPluginAsyncTypebox<CommonOptions> = 
         ...(request.query.status ? { status: request.query.status } : {}),
       });
       return {
-        data: result.items.map(presentEngagement),
+        data: result.items.map((item) => ({
+          ...presentEngagement(item),
+          feedbackMode: {
+            allowMultipleSubmissions: item.allowMultipleSubmissions ?? false,
+            locked: item.status !== 'READY',
+          },
+        })),
         pagination: { page, pageSize, total: result.total },
       };
     },
