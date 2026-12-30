@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
@@ -11,6 +11,7 @@ import {
   auditEvents,
   bookings,
   drivers,
+  whatsappMessages,
   trips,
   vehicles,
   bookingDriverEngagements,
@@ -77,6 +78,13 @@ integration('feedback-product driver timeline and booking links', () => {
       NODE_ENV: 'test',
       DATABASE_URL: process.env.TEST_DATABASE_URL,
       DRIVER_BOOKING_URL: 'https://drivers.example/booking',
+      TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32),
+      TWILIO_AUTH_TOKEN: 'example',
+      TWILIO_WHATSAPP_FROM: '+12025550100',
+      TWILIO_FEEDBACK_SID: 'HX' + '1'.repeat(32),
+      TWILIO_GROUP_FEEDBACK_SID: 'HX' + '2'.repeat(32),
+      TWILIO_DRIVER_TRIP_SID: 'HX' + '3'.repeat(32),
+      TWILIO_PUBLIC_ORIGIN: 'https://api.example',
     });
     database = createDatabaseClient(config);
     const hash = await passwordHasher.hash(password);
@@ -235,6 +243,56 @@ integration('feedback-product driver timeline and booking links', () => {
   });
   const post = (payload: CreateEventInput, headers = { authorization: `Bearer ${token}` }) =>
     app.inject({ method: 'POST', url: '/api/v1/driver-link/timeline/events', headers, payload });
+  it('sends the real assigned link and never reissues revoked access on request replay', async () => {
+    const phone = '+12025550101';
+    const requestId = randomUUID();
+    const send = () =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/timeline/bookings/${bookingId}/drivers/${driverId}/send-whatsapp`,
+        headers: { cookie: adminCookie },
+        payload: { phone, requestId, consent: true },
+      });
+    const provider = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ sid: 'SM' + requestId }));
+    const settings = vi.spyOn(services.messagingService!, 'settings').mockResolvedValue({
+      enabled: true,
+      configured: true,
+      mode: 'direct',
+      driverConfigured: true,
+      sender: '+12025550100',
+    });
+    vi.stubGlobal('fetch', provider);
+    try {
+      expect((await send()).statusCode).toBe(409);
+      await database.db.update(drivers).set({ phone }).where(eq(drivers.id, driverId));
+      const response = await send();
+      expect(response.json()).toEqual({ data: { status: 'queued', duplicate: false } });
+      const body = provider.mock.calls[0]![1]!.body as URLSearchParams;
+      expect(body.get('ContentVariables')).toBe(
+        JSON.stringify({
+          '1': 'Timeline DRIVER',
+          '2': 'Timeline passenger',
+          '3': 'https://drivers.example/booking#token=' + token,
+        }),
+      );
+      await services.timelineService.revokeLink(bookingId, driverId, adminId);
+      expect((await send()).statusCode).toBe(409);
+      expect(provider).toHaveBeenCalledTimes(1);
+      const links = await database.db
+        .select({ revokedAt: driverBookingLinks.revokedAt })
+        .from(driverBookingLinks)
+        .where(eq(driverBookingLinks.bookingId, bookingId));
+      expect(links).toHaveLength(1);
+      expect(links[0]?.revokedAt).toBeInstanceOf(Date);
+    } finally {
+      vi.unstubAllGlobals();
+      settings.mockRestore();
+      await database.db.update(drivers).set({ phone: null }).where(eq(drivers.id, driverId));
+      await database.db.delete(whatsappMessages).where(eq(whatsappMessages.id, requestId));
+    }
+  });
   it('supports link and login with the same assignment context, without passenger contact or core access', async () => {
     const linked = await app.inject({
       url: '/api/v1/driver-link/timeline/context',

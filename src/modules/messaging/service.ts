@@ -12,6 +12,25 @@ export function reject(message: string): never {
   throw new AppError({ statusCode: 409, code: 'WHATSAPP_UNAVAILABLE', message });
 }
 
+type SendRequest = {
+  id: string;
+  actor: string;
+  phone: string;
+} & (
+  | { engagement: string; name: string; token: string; group: boolean }
+  | {
+      issueDriverLink: (tx: AppDatabase) => Promise<{
+        issued: { id: string; link: string };
+        driverName: string;
+        passengerName: string;
+      }>;
+    }
+);
+
+function templateName(value: string, fallback: string) {
+  return value.replace(/\s+/g, ' ').trim() || fallback;
+}
+
 export class MessagingService {
   constructor(
     private db: AppDatabase,
@@ -19,11 +38,19 @@ export class MessagingService {
     readonly config: ReturnType<typeof twilioConfig>,
   ) {}
   async settings() {
-    if (!this.config) return { configured: false, sender: null, enabled: false, mode: 'manual' };
+    if (!this.config)
+      return {
+        configured: false,
+        driverConfigured: false,
+        sender: null,
+        enabled: false,
+        mode: 'manual',
+      };
     const [row] = await this.db.select().from(settings).where(eq(settings.key, 'feedback'));
     const enabled = Boolean(row?.enabled);
     return {
       configured: true,
+      driverConfigured: Boolean(this.config.driver),
       sender: this.config.from,
       enabled,
       mode: enabled && row?.mode === 'direct' ? 'direct' : 'manual',
@@ -60,28 +87,39 @@ export class MessagingService {
       await tx.update(messages).set(outcome).where(eq(messages.id, id));
     });
   }
-  async send(input: {
-    id: string;
-    actor: string;
-    engagement: string;
-    phone: string;
-    name: string;
-    token: string;
-    group: boolean;
-  }) {
-    const { id, actor, engagement, phone, name, token, group } = input;
-    if (!this.config || !(await this.settings()).enabled) reject('Direct messaging is disabled.');
+  async send(input: SendRequest) {
+    const { id, actor, phone } = input;
+    const settings = await this.settings();
+    if (!this.config || !settings.enabled) reject('Direct messaging is disabled.');
+    const driver = 'issueDriverLink' in input;
+    const contentSid = driver
+      ? this.config.driver
+      : input.group
+        ? this.config.group
+        : this.config.single;
+    if (!contentSid || (driver && settings.mode !== 'direct'))
+      reject('Direct driver messaging is disabled.');
     const recipient = this.fields.blindIndex('whatsapp', phone);
-    const invitation = this.fields.blindIndex(
-      'feedback-invite',
-      JSON.stringify([engagement, token, recipient]),
-    );
-    const existing = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${invitation}, 0))`);
+    const reservation = await this.db.transaction(async (tx) => {
+      // A replay must never recreate revoked access, even across concurrent requests.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${'whatsapp:' + id.toLowerCase()}, 0))`,
+      );
       const [prior] = await tx.select().from(messages).where(eq(messages.id, id));
+      if (driver && prior) reject('This request was already used.');
+
+      // Store the driver's issued link UUID in the existing message scope column.
+      const message = driver ? await input.issueDriverLink(tx) : input;
+      const engagement = 'issued' in message ? message.issued.id : message.engagement;
+      const token = 'issued' in message ? message.issued.link : message.token;
+      const invitation = this.fields.blindIndex(
+        driver ? 'driver-trip-link' : 'feedback-invite',
+        JSON.stringify([engagement, token, recipient]),
+      );
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${invitation}, 0))`);
       if (prior) {
         if (prior.invitation !== invitation) reject('This request was already used.');
-        return prior.status;
+        return { status: prior.status };
       }
       const [latest] = await tx
         .select()
@@ -89,7 +127,8 @@ export class MessagingService {
         .where(eq(messages.invitation, invitation))
         .orderBy(desc(messages.createdAt))
         .limit(1);
-      if (latest && !['failed', 'undelivered'].includes(latest.status)) return latest.status;
+      if (latest && !['failed', 'undelivered'].includes(latest.status))
+        return { status: latest.status };
       await tx.insert(messages).values({
         id,
         actor,
@@ -99,10 +138,20 @@ export class MessagingService {
         suffix: phone.slice(-4),
         status: 'pending',
       });
-      return null;
+      const variables: Record<string, string> =
+        'issued' in message
+          ? {
+              '1': templateName(message.driverName, 'there'),
+              '2': templateName(message.passengerName, 'your passenger'),
+              '3': token,
+            }
+          : { '1': templateName(message.name, 'there'), '2': token };
+      return { variables };
     });
-    if (existing) return { status: existing, duplicate: true };
-    const result = await sendTemplate(this.config, id, phone, name, group, token);
+    if (reservation.status !== undefined) return { status: reservation.status, duplicate: true };
+
+    // Commit the link and pending row together before making any network request.
+    const result = await sendTemplate(this.config, id, phone, contentSid, reservation.variables);
     await this.update(id, result);
     return { status: result.status, duplicate: false };
   }

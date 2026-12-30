@@ -9,6 +9,7 @@ export function twilioConfig(env = process.env) {
     TWILIO_FEEDBACK_SID: single = '',
     TWILIO_GROUP_FEEDBACK_SID: group = '',
     TWILIO_PUBLIC_ORIGIN: origin = '',
+    TWILIO_DRIVER_TRIP_SID: driverSid = '',
   } = env;
   if (
     !/^AC[\da-f]{32}$/i.test(account) ||
@@ -20,7 +21,9 @@ export function twilioConfig(env = process.env) {
     !origin.startsWith('https://')
   )
     return null;
-  return { account, token, from, single, group, origin };
+  const driver =
+    /^HX[\da-f]{32}$/i.test(driverSid) && ![single, group].includes(driverSid) ? driverSid : null;
+  return { account, token, from, single, group, origin, driver };
 }
 type Config = NonNullable<ReturnType<typeof twilioConfig>>;
 const callback = (config: Config, id: string) => config.origin + callbackPath + '?id=' + id;
@@ -45,9 +48,8 @@ export async function sendTemplate(
   c: Config,
   id: string,
   phone: string,
-  name: string,
-  group: boolean,
-  token: string,
+  contentSid: string,
+  variables: Record<string, string>,
 ): Promise<Outcome> {
   const uncertain = { status: 'unknown', sid: null, error: null };
   try {
@@ -63,11 +65,8 @@ export async function sendTemplate(
         body: new URLSearchParams({
           From: 'whatsapp:' + c.from,
           To: 'whatsapp:' + phone,
-          ContentSid: group ? c.group : c.single,
-          ContentVariables: JSON.stringify({
-            '1': name.replace(/\s+/g, ' ').trim() || 'there',
-            '2': token,
-          }),
+          ContentSid: contentSid,
+          ContentVariables: JSON.stringify(variables),
           StatusCallback: callback(c, id),
         }),
       },

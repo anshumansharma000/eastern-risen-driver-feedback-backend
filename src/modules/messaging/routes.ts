@@ -2,6 +2,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import type { ApplicationServices } from '../../container.js';
+import { linkBody, pairParams } from '../timeline/timeline.schemas.js';
 import { idParamsSchema } from '../vendors/vendor.schemas.js';
 import { e164PhoneSchema } from '../../shared/http/phone.schemas.js';
 import { callbackPath, verifyCallback } from './twilio.js';
@@ -60,6 +61,49 @@ export const messagingRoutes: FastifyPluginAsyncTypebox<{ services: ApplicationS
       admin.get('/messaging/logs', { schema: { querystring: idParamsSchema } }, async (req) => ({
         data: await service.logs(req.query.id),
       }));
+      admin.post(
+        '/timeline/bookings/:bookingId/drivers/:driverId/send-whatsapp',
+        {
+          schema: {
+            params: pairParams,
+            body: Type.Object(
+              {
+                requestId: Type.String({ format: 'uuid' }),
+                phone: e164PhoneSchema,
+                consent: Type.Literal(true),
+                expiresAt: linkBody.properties.expiresAt,
+              },
+              { additionalProperties: false },
+            ),
+          },
+        },
+        async (req) => {
+          const settings = await service.settings();
+          if (!settings.enabled || settings.mode !== 'direct' || !settings.driverConfigured)
+            reject('Direct driver messaging is disabled.');
+          const { bookingId, driverId } = req.params;
+          const { phone, requestId, expiresAt } = req.body;
+          const actor = req.auth!.accountId;
+          const driver = await services.driverService.get(driverId);
+          if (!driver.phone || driver.phone !== phone)
+            reject('Check the driver’s WhatsApp number.');
+          return {
+            data: await service.send({
+              actor,
+              id: requestId,
+              phone: driver.phone,
+              issueDriverLink: (tx) =>
+                services.timelineService.issueLinkWithNames(
+                  bookingId,
+                  driverId,
+                  actor,
+                  expiresAt ? { expiresAt } : {},
+                  tx,
+                ),
+            }),
+          };
+        },
+      );
       admin.post(
         '/engagements/:id/send-whatsapp',
         {

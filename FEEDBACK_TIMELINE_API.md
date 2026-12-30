@@ -73,6 +73,7 @@ existing configured origin allowlist.
 | GET    | `/trips?page=1&pageSize=25&bookingId=<optional UUID>`                   | Trip overview: assignment version, operational status, driver, latest received update, readiness |
 | GET    | `/bookings/:bookingId/events?page=1&pageSize=25&tripId=<optional UUID>` | Combined timeline for all drivers, including recorded history for archived trips                 |
 | POST   | `/bookings/:bookingId/drivers/:driverId/link`                           | Issue/refresh link and grants for currently assigned unarchived trips                            |
+| POST   | `/bookings/:bookingId/drivers/:driverId/send-whatsapp`                  | Send a driver link through Twilio using the stored driver number                                 |
 | DELETE | `/bookings/:bookingId/drivers/:driverId/link`                           | Revoke all links for the pair; 204                                                               |
 | PATCH  | `/trips/:id/progress`                                                   | Admin operational override/reopen with mandatory reason                                          |
 | GET    | `/photos/:id/url`                                                       | Short-lived private URL for an attached photo                                                    |
@@ -84,6 +85,33 @@ regeneration creates a new token and invalidates all previous pair tokens.
 Default expiry is booking end + 24 hours. Explicit expiry may extend up to 30 days
 after the later of booking end or today. For an already-ended booking whose default
 expiry is in the past, provide an explicit future expiry.
+
+### WhatsApp driver links
+
+Use the existing WhatsApp migration `0033_whatsapp.sql`, sender and feedback settings.
+After WhatsApp approval, set `TWILIO_DRIVER_TRIP_SID` to
+`HX9f260950235cd7de58dc0a37e210db0b` for the English Utility template
+`eastern_risen_driver_trip_v1`. Deploy the SID and the three-variable sender together.
+The server supplies the assigned driver's display name in `{{1}}`, the booking's
+passenger name in `{{2}}` and the complete driver URL with its private fragment
+in `{{3}}`. Use a fictitious link for template samples.
+
+```text
+Hi {{1}}, your trip with {{2}} has started. Open this link to update your trip status {{3}}. Use this link for further updates in this trip. Don't share the link with others.
+```
+
+`GET /api/v1/admin/messaging/settings` includes `driverConfigured` for the driver
+template. In manual mode use the existing link endpoint. Direct sends require
+`enabled`, `mode: "direct"`, `driverConfigured`, and a configured `DRIVER_BOOKING_URL`.
+Send `{ "requestId": "<new UUID>", "phone": "<driver E.164>", "consent": true }`
+with optional `expiresAt`. The number must match the stored driver number.
+Issuance and reservation commit together before Twilio is called.
+The response is `{ "data": { "status": "queued", "duplicate": false } }`.
+A reused request ID returns 409 before issuing access. A new request for the same
+link and recipient returns the previous status with `duplicate: true` unless the
+previous send failed or was undelivered. Never retry an uncertain send automatically.
+
+### Progress overrides
 
 Progress body: `{ "status": "SCHEDULED", "reason": "Trip reopened after early completion" }`.
 Allowed override values are SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED. Overrides

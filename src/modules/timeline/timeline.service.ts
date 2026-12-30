@@ -73,17 +73,35 @@ export class TimelineService {
     accountId: string,
     input: { expiresAt?: string; regenerate?: boolean },
   ) {
+    const { issued } = await this.issueLinkWithNames(
+      bookingId,
+      driverId,
+      accountId,
+      input,
+      this.db,
+    );
+    return issued;
+  }
+
+  // Resolve the names with the assignment. Keep them out of the public issue-link response.
+  async issueLinkWithNames(
+    bookingId: string,
+    driverId: string,
+    accountId: string,
+    input: { expiresAt?: string; regenerate?: boolean },
+    db: AppDatabase,
+  ) {
     if (!this.driverUrl)
       timelineError(
         'DRIVER_LINK_URL_NOT_CONFIGURED',
         'Configure DRIVER_BOOKING_URL before sharing driver links',
         503,
       );
-    return this.db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       const booking = await this.lockBooking(tx, bookingId);
       if (!['ACTIVE', 'COMPLETED'].includes(booking.status))
         timelineError('BOOKING_NOT_AVAILABLE', 'This booking is unavailable for driver access');
-      await this.activeDriver(tx, driverId);
+      const driver = await this.activeDriver(tx, driverId);
       const assignments = await tx
         .select({ tripId: trips.id, assignmentVersion: trips.assignmentVersion })
         .from(trips)
@@ -174,11 +192,15 @@ export class TimelineService {
       const url = new URL(this.driverUrl!);
       url.hash = new URLSearchParams({ token }).toString();
       return {
-        id: link.id,
-        bookingId,
-        driverId,
-        expiresAt: expiresAt.toISOString(),
-        link: url.toString(),
+        driverName: driver.displayName,
+        passengerName: booking.passengerName,
+        issued: {
+          id: link.id,
+          bookingId,
+          driverId,
+          expiresAt: expiresAt.toISOString(),
+          link: url.toString(),
+        },
       };
     });
   }

@@ -10,6 +10,7 @@ const config = {
   origin: 'https://api.example.org',
   single: 'HX' + '2'.repeat(32),
   group: 'HX' + '3'.repeat(32),
+  driver: 'HX' + '4'.repeat(32),
   from: '+12025550100',
 };
 const phone = '+12025550101';
@@ -29,7 +30,7 @@ it('uses the group template, handles timeouts and distinguishes definitive rejec
     .mockRejectedValueOnce(Error('timeout'))
     .mockResolvedValueOnce(Response.json({ code: 63016 }, { status: 400 }));
   vi.stubGlobal('fetch', request);
-  const send = () => sendTemplate(config, id, phone, 'Test', true, 'opaque');
+  const send = () => sendTemplate(config, id, phone, config.group, { '1': 'Test', '2': 'opaque' });
   expect((await send()).status).toBe('queued');
   const body = request.mock.calls[0]![1]!.body as URLSearchParams;
   expect(body.get('From')).toBe('whatsapp:' + config.from);
@@ -113,9 +114,109 @@ it('keeps manual mode available before Twilio configuration without touching the
   );
   expect(await service.settings()).toEqual({
     configured: false,
+    driverConfigured: false,
     sender: null,
     enabled: false,
     mode: 'manual',
   });
   await expect(service.save(id, true, 'direct')).rejects.toMatchObject({ statusCode: 409 });
+});
+
+it('isolates the driver template from the passenger templates', () => {
+  const env = {
+    TWILIO_ACCOUNT_SID: config.account,
+    TWILIO_AUTH_TOKEN: config.token,
+    TWILIO_WHATSAPP_FROM: config.from,
+    TWILIO_PUBLIC_ORIGIN: config.origin,
+    TWILIO_FEEDBACK_SID: config.single,
+    TWILIO_GROUP_FEEDBACK_SID: config.group,
+  };
+  for (const sid of ['', 'invalid', config.single, config.group]) {
+    expect(twilioConfig({ ...env, TWILIO_DRIVER_TRIP_SID: sid })).toMatchObject({
+      driver: null,
+      single: config.single,
+      group: config.group,
+    });
+  }
+  expect(twilioConfig({ ...env, TWILIO_DRIVER_TRIP_SID: config.driver })).toEqual(config);
+});
+
+it('only issues the assigned driver link after admin, settings, consent and recipient checks', async () => {
+  const app = Fastify();
+  const bookingId = randomUUID(),
+    driverId = randomUUID(),
+    linkId = randomUUID();
+  const link = 'https://drivers.example/driver-booking/#token=example';
+  const issueLink = vi.fn(async () => ({
+    issued: { id: linkId, link },
+    driverName: 'Driver',
+    passengerName: 'Passenger',
+  }));
+  const tx = {};
+  const send = vi.fn(async (input: { issueDriverLink: (db: unknown) => Promise<unknown> }) => {
+    await input.issueDriverLink(tx);
+    return { status: 'queued', duplicate: false };
+  });
+  const settings = { enabled: false, mode: 'direct', driverConfigured: true };
+  const services = {
+    guards: {
+      admin: async (
+        req: { headers: { cookie?: string }; auth: unknown },
+        reply: { code: (n: number) => { send: () => void } },
+      ) => {
+        if (!req.headers.cookie) return reply.code(403).send();
+        req.auth = { accountId: id };
+      },
+    },
+    driverService: { get: vi.fn(async () => ({ phone })) },
+    messagingService: { settings: async () => settings, send },
+    timelineService: { issueLinkWithNames: issueLink },
+  };
+  await app.register(messagingRoutes, { services: services as unknown as ApplicationServices });
+  const url =
+    '/api/v1/admin/timeline/bookings/' + bookingId + '/drivers/' + driverId + '/send-whatsapp';
+  const payload = {
+    requestId: randomUUID(),
+    phone,
+    consent: true,
+    expiresAt: '2030-02-01T18:00:00Z',
+  };
+  const post = (body = payload, cookie = 'test') =>
+    app.inject({ method: 'POST', url, payload: body, headers: { cookie } });
+  try {
+    expect((await post(payload, '')).statusCode).toBe(403);
+    expect((await post()).statusCode).toBe(409);
+    settings.enabled = true;
+    settings.mode = 'manual';
+    expect((await post()).statusCode).toBe(409);
+    settings.mode = 'direct';
+    settings.driverConfigured = false;
+    expect((await post()).statusCode).toBe(409);
+    settings.driverConfigured = true;
+    expect((await post({ ...payload, consent: false })).statusCode).toBe(400);
+    expect((await post({ ...payload, expiresAt: 'invalid' })).statusCode).toBe(400);
+    expect((await post({ ...payload, phone: config.from })).statusCode).toBe(409);
+    expect(issueLink).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    issueLink.mockRejectedValueOnce(Object.assign(new Error('Not assigned'), { statusCode: 403 }));
+    expect((await post()).statusCode).toBe(403);
+    expect((await post()).json()).toEqual({ data: { status: 'queued', duplicate: false } });
+    expect(services.driverService.get).toHaveBeenLastCalledWith(driverId);
+    expect(issueLink).toHaveBeenLastCalledWith(
+      bookingId,
+      driverId,
+      id,
+      {
+        expiresAt: payload.expiresAt,
+      },
+      tx,
+    );
+    expect(send.mock.calls.at(-1)?.[0]).toMatchObject({
+      actor: id,
+      id: payload.requestId,
+      phone,
+    });
+  } finally {
+    await app.close();
+  }
 });
