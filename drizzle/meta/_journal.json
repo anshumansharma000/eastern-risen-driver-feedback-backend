@@ -239,6 +239,13 @@
       "when": 1798183382957,
       "tag": "0033_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798707438930,
+      "tag": "0034_feedback_translations",
+      "breakpoints": true
     }
   ]
 }

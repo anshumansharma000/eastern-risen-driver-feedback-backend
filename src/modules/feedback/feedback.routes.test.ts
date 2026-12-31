@@ -46,6 +46,17 @@ describe('passenger submission HTTP contract', () => {
     await app.close();
   });
 
+  it('rejects unsupported feedback languages before submission', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      headers: { authorization: 'Bearer token' },
+      payload: { ...body(), language: 'fr' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('publishes only phone and explicit consent as required respondent fields', async () => {
     await app.ready();
     const document = app.swagger() as unknown as {

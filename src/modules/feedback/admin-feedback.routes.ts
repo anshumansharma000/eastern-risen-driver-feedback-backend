@@ -11,6 +11,11 @@ import {
   updateFeedbackReviewBodySchema,
 } from './admin-feedback.schemas.js';
 import type { AdminFeedbackService } from './admin-feedback.service.js';
+import type { FeedbackLanguage } from '../questionnaires/feedback-language.js';
+import type {
+  buildCompositeQuestionnaireSnapshot,
+  FeedbackQuestion,
+} from './questionnaire-snapshot.js';
 
 export interface AdminFeedbackRouteOptions {
   readonly guards: AuthGuards;
@@ -175,7 +180,20 @@ function serializeSummary(item: {
 
 function serializeDetail(result: Awaited<ReturnType<AdminFeedbackService['get']>>) {
   const submission = result.submission;
+  const snapshot = submission.questionnaireSnapshot;
+  const language: FeedbackLanguage =
+    snapshot.language === 'hi' || snapshot.language === 'mr' || snapshot.language === 'gu'
+      ? snapshot.language
+      : 'en';
+  const sections =
+    language !== 'en' && Array.isArray(snapshot.sections)
+      ? (snapshot.sections as ReturnType<typeof buildCompositeQuestionnaireSnapshot>['sections'])
+      : [];
+  const originals = new Map(
+    sections.flatMap((section) => section.questions.map((q) => [q.id, q] as const)),
+  );
   return {
+    language,
     ...serializeSummaryFromDetail(result),
     respondent: {
       name: submission.respondentName ?? '',
@@ -204,6 +222,7 @@ function serializeDetail(result: Awaited<ReturnType<AdminFeedbackService['get']>
         }
       : null,
     answers: result.answers.map((answer) => ({
+      ...englishReading(originals.get(answer.versionQuestionId), answer.answerPayload),
       id: answer.id,
       questionId: answer.versionQuestionId,
       stableKey: answer.questionStableKey,
@@ -226,6 +245,22 @@ function serializeDetail(result: Awaited<ReturnType<AdminFeedbackService['get']>
       createdAt: event.createdAt.toISOString(),
     })),
   };
+}
+
+function englishReading(
+  question: Pick<FeedbackQuestion, 'prompt' | 'options'> | undefined,
+  value: Record<string, unknown>,
+) {
+  if (!question) return {};
+  if (!question.options.length) return { englishPrompt: question.prompt };
+  const selected: unknown[] = Array.isArray(value.options) ? value.options : [value];
+  const labels = selected.map((item) => {
+    if (!item || typeof item !== 'object' || !('optionKey' in item)) return undefined;
+    return question.options.find((option) => option.valueKey === item.optionKey)?.label;
+  });
+  return labels.length && labels.every((label) => label !== undefined)
+    ? { englishPrompt: question.prompt, englishLabels: labels }
+    : { englishPrompt: question.prompt };
 }
 
 function serializeSummaryFromDetail(result: Awaited<ReturnType<AdminFeedbackService['get']>>) {

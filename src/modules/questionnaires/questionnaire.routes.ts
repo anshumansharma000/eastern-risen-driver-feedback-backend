@@ -14,6 +14,7 @@ import {
   replaceQuestionsBodySchema,
   updateQuestionnaireBodySchema,
 } from './questionnaire.schemas.js';
+import { translationsFor } from './feedback-language.js';
 import type { QuestionnaireService } from './questionnaire.service.js';
 
 export interface QuestionnaireRouteOptions {
@@ -311,6 +312,7 @@ export const consentRoutes: FastifyPluginAsyncTypebox<QuestionnaireRouteOptions>
           await options.questionnaireService.createConsent(
             request.body.content,
             request.auth!.accountId,
+            request.body.translations,
           ),
         ),
       }),
@@ -363,6 +365,7 @@ function serializeVersion(row: Awaited<ReturnType<QuestionnaireService['getVersi
       id: question.id,
       stableKey: question.stableKey,
       prompt: question.prompt,
+      translations: translationsFor(question.prompt, question.translations),
       questionType: question.questionType,
       category: question.category,
       status: question.status,
@@ -375,6 +378,7 @@ function serializeVersion(row: Awaited<ReturnType<QuestionnaireService['getVersi
         id: option.id,
         valueKey: option.valueKey,
         label: option.label,
+        translations: translationsFor(option.label, option.translations),
         scoreValue: option.scoreValue,
         displayOrder: option.displayOrder,
       })),
@@ -382,17 +386,12 @@ function serializeVersion(row: Awaited<ReturnType<QuestionnaireService['getVersi
   };
 }
 
-function serializeConsent(row: {
-  id: string;
-  version: number;
-  content: string;
-  effectiveAt: Date;
-  retiredAt: Date | null;
-}) {
+function serializeConsent(row: Awaited<ReturnType<QuestionnaireService['getActiveConsent']>>) {
   return {
     id: row.id,
     version: row.version,
     content: row.content,
+    translations: translationsFor(row.content, row.translations),
     effectiveAt: row.effectiveAt.toISOString(),
     retiredAt: row.retiredAt?.toISOString() ?? null,
   };

@@ -1,8 +1,12 @@
+import type { FeedbackTranslations } from '../../database/schema/questionnaires.js';
 import { AppError } from '../../shared/errors/app-error.js';
+
+export type { FeedbackTranslations };
 
 export interface QuestionInput {
   readonly stableKey: string;
   readonly prompt: string;
+  readonly translations?: FeedbackTranslations | undefined;
   readonly questionType:
     'STAR_RATING' | 'EMOJI_RATING' | 'YES_NO' | 'SINGLE_CHOICE' | 'MULTIPLE_CHOICE' | 'TEXT';
   readonly category:
@@ -24,6 +28,7 @@ export interface QuestionInput {
   readonly options?: readonly {
     readonly valueKey: string;
     readonly label: string;
+    readonly translations?: FeedbackTranslations | undefined;
     readonly scoreValue?: number | null;
   }[];
 }

@@ -50,6 +50,8 @@ export class R2PhotoStorage implements PhotoStorage {
     this.orphanTtlHours = config.orphanTtlHours;
     this.client = new S3Client({
       region: 'auto',
+      // The browser supplies the bytes after signing. A default CRC32 would cover an empty body.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       endpoint: config.endpoint,
       credentials: {
         accessKeyId: config.accessKeyId,

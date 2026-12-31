@@ -24,17 +24,19 @@ import {
   type PhotoStorage,
 } from '../../shared/storage/photo-storage.js';
 import type { QuestionnaireService } from '../questionnaires/questionnaire.service.js';
+import type { FeedbackLanguage } from '../questionnaires/feedback-language.js';
 import type { SettingsService } from '../settings/settings.service.js';
 import { validateFeedbackAnswers } from './answer.validator.js';
 import { normalizeRespondentPhone } from './respondent-phone.js';
 import {
   buildCompositeQuestionnaireSnapshot,
   buildQuestionnaireSnapshot,
-  flattenCompositeQuestions,
+  questionsForSubmission,
   type FeedbackQuestionnaireSection,
 } from './questionnaire-snapshot.js';
 
 export interface SubmitFeedbackInput {
+  readonly language?: FeedbackLanguage;
   readonly clientSubmissionId: string;
   readonly questionnaireSnapshot: unknown;
   readonly respondent: {
@@ -598,7 +600,7 @@ export class FeedbackService {
           });
         }
         const normalizedAnswers = validateFeedbackAnswers(
-          flattenCompositeQuestions(snapshot),
+          questionsForSubmission(snapshot, questionnaireSections, input.language ?? 'en'),
           input.answers,
         );
         let photoToAttach: typeof feedbackPhotos.$inferSelect | undefined;
@@ -642,7 +644,10 @@ export class FeedbackService {
             consentVersionId: handoff.consentVersionId,
             consentedAt: new Date(input.respondent.consentedAt),
             questionnaireVersionId: null,
-            questionnaireSnapshot: snapshot,
+            questionnaireSnapshot:
+              input.language && input.language !== 'en'
+                ? { ...snapshot, language: input.language }
+                : snapshot,
             submittedAt: new Date(input.submittedAt),
             submissionMode: input.submissionMode,
           })

@@ -9,7 +9,11 @@ import {
   versionQuestions,
 } from '../../database/schema/index.js';
 import { AppError } from '../../shared/errors/app-error.js';
-import { type QuestionInput, validateQuestionnaireQuestions } from './questionnaire.validator.js';
+import {
+  type FeedbackTranslations,
+  type QuestionInput,
+  validateQuestionnaireQuestions,
+} from './questionnaire.validator.js';
 
 export interface PaginationInput {
   readonly page: number;
@@ -218,18 +222,25 @@ export class QuestionnaireService {
     actorAccountId: string,
   ) {
     validateQuestionnaireQuestions(inputs, false);
-    await this.assertDraft(questionnaireId, versionId);
     await this.db.transaction(async (tx) => {
+      await this.assertDraft(questionnaireId, versionId, tx);
+      // Older editors omit translations. Retain them only for unchanged English text.
+      const existing = await this.loadQuestions(versionId, tx);
+      const byKey = new Map(existing.map((question) => [question.stableKey, question]));
       await tx
         .delete(versionQuestions)
         .where(eq(versionQuestions.questionnaireVersionId, versionId));
       for (const [displayOrder, input] of inputs.entries()) {
+        const previous = byKey.get(input.stableKey);
         const [question] = await tx
           .insert(versionQuestions)
           .values({
             questionnaireVersionId: versionId,
             stableKey: input.stableKey,
             prompt: input.prompt.trim(),
+            translations:
+              trimTranslations(input.translations) ??
+              (previous?.prompt === input.prompt.trim() ? previous.translations : undefined),
             questionType: input.questionType,
             category: input.category,
             status: input.status ?? 'ACTIVE',
@@ -242,13 +253,19 @@ export class QuestionnaireService {
           .returning({ id: versionQuestions.id });
         if (input.options?.length) {
           await tx.insert(questionOptions).values(
-            input.options.map((option, optionOrder) => ({
-              versionQuestionId: question!.id,
-              valueKey: option.valueKey,
-              label: option.label.trim(),
-              scoreValue: option.scoreValue ?? null,
-              displayOrder: optionOrder,
-            })),
+            input.options.map((option, optionOrder) => {
+              const prior = previous?.options.find((item) => item.valueKey === option.valueKey);
+              return {
+                versionQuestionId: question!.id,
+                valueKey: option.valueKey,
+                label: option.label.trim(),
+                translations:
+                  trimTranslations(option.translations) ??
+                  (prior?.label === option.label.trim() ? prior.translations : undefined),
+                scoreValue: option.scoreValue ?? null,
+                displayOrder: optionOrder,
+              };
+            }),
           );
         }
       }
@@ -268,13 +285,6 @@ export class QuestionnaireService {
   }
 
   async publish(questionnaireId: string, versionId: string, actorAccountId: string) {
-    await this.assertDraft(questionnaireId, versionId);
-    const questions = await this.loadQuestions(versionId);
-    validateQuestionnaireQuestions(
-      questions.map((question) => ({ ...question, options: question.options })),
-      true,
-    );
-    const now = new Date();
     await this.db.transaction(async (tx) => {
       const [questionnaire] = await tx
         .select({ purpose: questionnaires.purpose })
@@ -285,6 +295,9 @@ export class QuestionnaireService {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${'questionnaire:' + questionnaire.purpose}, 0))`,
       );
+      await this.assertDraft(questionnaireId, versionId, tx);
+      validateQuestionnaireQuestions(await this.loadQuestions(versionId, tx), true);
+      const now = new Date();
       await tx
         .update(questionnaireVersions)
         .set({ status: 'RETIRED', retiredAt: now, updatedAt: now })
@@ -366,6 +379,7 @@ export class QuestionnaireService {
             questionnaireVersionId: version!.id,
             stableKey: question.stableKey,
             prompt: question.prompt,
+            translations: question.translations,
             questionType: question.questionType,
             category: question.category,
             status: question.status,
@@ -382,6 +396,7 @@ export class QuestionnaireService {
               versionQuestionId: copy!.id,
               valueKey: option.valueKey,
               label: option.label,
+              translations: option.translations,
               scoreValue: option.scoreValue,
               displayOrder: option.displayOrder,
             })),
@@ -398,7 +413,11 @@ export class QuestionnaireService {
     return this.getVersion(questionnaireId, versionId);
   }
 
-  async createConsent(content: string, actorAccountId: string) {
+  async createConsent(
+    content: string,
+    actorAccountId: string,
+    translations?: FeedbackTranslations,
+  ) {
     return this.db.transaction(async (tx) => {
       const now = new Date();
       await tx
@@ -413,6 +432,7 @@ export class QuestionnaireService {
         .values({
           version: (maxRow?.value ?? 0) + 1,
           content: content.trim(),
+          translations: trimTranslations(translations),
           effectiveAt: now,
           createdByAccountId: actorAccountId,
         })
@@ -424,7 +444,7 @@ export class QuestionnaireService {
         entityId: consent!.id,
         metadata: { version: consent!.version },
       });
-      return consent!;
+      return withTranslations(consent!);
     });
   }
 
@@ -440,7 +460,7 @@ export class QuestionnaireService {
         message: 'No active consent notice is configured',
         statusCode: 409,
       });
-    return consent;
+    return withTranslations(consent);
   }
 
   async getActiveVersion(purpose: QuestionnairePurpose = 'DRIVER_FEEDBACK') {
@@ -485,30 +505,36 @@ export class QuestionnaireService {
         message: 'Consent version was not found',
         statusCode: 404,
       });
-    return consent;
+    return withTranslations(consent);
   }
 
-  private async loadQuestions(versionId: string) {
-    const questions = await this.db
+  private async loadQuestions(versionId: string, db: Pick<AppDatabase, 'select'> = this.db) {
+    const questions = await db
       .select()
       .from(versionQuestions)
       .where(eq(versionQuestions.questionnaireVersionId, versionId))
       .orderBy(asc(versionQuestions.displayOrder));
     const options = questions.length
-      ? await this.db
+      ? await db
           .select()
           .from(questionOptions)
           .where(inQuestionIds(questions.map((question) => question.id)))
           .orderBy(asc(questionOptions.displayOrder))
       : [];
     return questions.map((question) => ({
-      ...question,
-      options: options.filter((option) => option.versionQuestionId === question.id),
+      ...withTranslations(question),
+      options: options
+        .filter((option) => option.versionQuestionId === question.id)
+        .map(withTranslations),
     }));
   }
 
-  private async assertDraft(questionnaireId: string, versionId: string) {
-    const [draft] = await this.db
+  private async assertDraft(
+    questionnaireId: string,
+    versionId: string,
+    db: Pick<AppDatabase, 'select'> = this.db,
+  ) {
+    const [draft] = await db
       .select({ id: questionnaireVersions.id })
       .from(questionnaireVersions)
       .innerJoin(questionnaires, eq(questionnaires.id, questionnaireVersions.questionnaireId))
@@ -520,6 +546,7 @@ export class QuestionnaireService {
           ne(questionnaires.status, 'ARCHIVED'),
         ),
       )
+      .for('update', { of: questionnaireVersions })
       .limit(1);
     if (!draft)
       throw new AppError({
@@ -555,3 +582,15 @@ export class QuestionnaireService {
 
 const inQuestionIds = (ids: string[]) => inArray(questionOptions.versionQuestionId, ids);
 const sqlIsNull = isNull;
+
+function trimTranslations(translations?: FeedbackTranslations) {
+  if (!translations) return undefined;
+  return Object.fromEntries(
+    Object.entries(translations).map(([locale, text]) => [locale, text.trim()]),
+  );
+}
+
+function withTranslations<T extends { translations: FeedbackTranslations | null }>(row: T) {
+  const { translations, ...rest } = row;
+  return { ...rest, translations: translations ?? {} };
+}

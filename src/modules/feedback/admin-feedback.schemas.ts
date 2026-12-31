@@ -1,4 +1,5 @@
 import { Type } from 'typebox';
+import { feedbackLanguageSchema } from './feedback.schemas.js';
 import { driverSourceSchema } from '../drivers/driver.schemas.js';
 import {
   questionCategorySchema,
@@ -78,6 +79,8 @@ export const feedbackReviewEventSchema = Type.Object({
 });
 
 export const adminFeedbackAnswerSchema = Type.Object({
+  englishPrompt: Type.Optional(Type.String()),
+  englishLabels: Type.Optional(Type.Array(Type.String())),
   id: Type.String({ format: 'uuid' }),
   questionId: Type.String({ format: 'uuid' }),
   stableKey: Type.String(),
@@ -93,6 +96,7 @@ export const adminFeedbackAnswerSchema = Type.Object({
 export const adminFeedbackDetailSchema = Type.Intersect([
   adminFeedbackSummarySchema,
   Type.Object({
+    language: Type.Optional(feedbackLanguageSchema),
     respondent: Type.Object({
       name: Type.String(),
       phone: Type.String(),

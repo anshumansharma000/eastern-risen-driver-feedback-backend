@@ -33,7 +33,7 @@ import { createFieldEncryptor } from '../src/shared/security/field-encryption.js
 import type { PhotoStorage } from '../src/shared/storage/photo-storage.js';
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
-type Snapshot = { sections: { questions: { id: string }[] }[] };
+type Snapshot = { sections: { questions: { id: string; isRequired: boolean }[] }[] };
 type Link = {
   feedbackLink: string;
   feedbackAccessTokenExpiresAt: string;
@@ -151,6 +151,18 @@ integration('group passenger feedback', () => {
           scoreMin: 1,
           scoreMax: 5,
           options: [],
+        },
+        {
+          stableKey: 'recommend',
+          prompt: 'Would you recommend this driver?',
+          questionType: 'YES_NO',
+          category: 'OVERALL_EXPERIENCE',
+          isRequired: false,
+          contributesToScore: false,
+          options: [
+            { valueKey: 'yes', label: 'Yes', translations: { mr: 'नक्कीच' } },
+            { valueKey: 'no', label: 'No' },
+          ],
         },
       ],
       adminId,
@@ -286,13 +298,15 @@ integration('group passenger feedback', () => {
       consentedAt: clock.toISOString(),
     },
     answers: snapshot.sections.flatMap((s) =>
-      s.questions.map((q) => ({ questionId: q.id, value: 5 })),
+      s.questions.filter((q) => q.isRequired).map((q) => ({ questionId: q.id, value: 5 })),
     ),
     submittedAt: clock.toISOString(),
     submissionMode: 'ONLINE',
   });
   const submit = (token: string, body: SubmitFeedbackInput) =>
     app.inject({
+      // Each fixture represents a new group of travellers with its own rate limit.
+      remoteAddress: `192.0.2.${fixture}`,
       method: 'POST',
       url: `${passenger}/submissions`,
       headers: headers(token),
@@ -380,6 +394,7 @@ integration('group passenger feedback', () => {
 
   it('keeps the shared link usable for multiple travellers and counts each response in reports', async () => {
     const { token, snapshot, link } = await prepare();
+    const previous = await services.analyticsService.getDriverPerformance(driverId);
     const [before] = await database.db
       .select()
       .from(feedbackHandoffs)
@@ -434,7 +449,7 @@ integration('group passenger feedback', () => {
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.respondentPhoneHash?.length === 64)).toBe(true);
     const analytics = await services.analyticsService.getDriverPerformance(driverId);
-    expect(analytics.overall.responseCount).toBe(2);
+    expect(analytics.overall.responseCount - previous.overall.responseCount).toBe(2);
     const listed = await services.adminFeedbackService.list({
       page: 1,
       pageSize: 100,
@@ -490,8 +505,9 @@ integration('group passenger feedback', () => {
       .from(feedbackSubmissions)
       .where(eq(feedbackSubmissions.engagementId, engagementId));
     expect(rows).toHaveLength(2);
+    const first = rows.find((row) => row.clientSubmissionId === body.clientSubmissionId)!;
     await services.adminFeedbackService.updateReviewState(
-      rows[0]!.id,
+      first.id,
       'ARCHIVED',
       'Test review',
       adminId,
@@ -501,11 +517,11 @@ integration('group passenger feedback', () => {
       loadConfig({ NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL })
         .dataEncryptionKey,
     );
-    expect(encryptor.decrypt(rows[0]!.respondentPhoneCiphertext)).toBe('+919876543210');
+    expect(encryptor.decrypt(first.respondentPhoneCiphertext)).toBe('+919876543210');
     await expect(
       database.db
         .insert(feedbackSubmissions)
-        .values({ ...rows[0]!, id: randomUUID(), clientSubmissionId: randomUUID() }),
+        .values({ ...first, id: randomUUID(), clientSubmissionId: randomUUID() }),
     ).rejects.toMatchObject({ cause: { code: '23505' } });
   });
   it('allows the same phone for another engagement in the same booking', async () => {
@@ -562,8 +578,14 @@ integration('group passenger feedback', () => {
   });
   it('preserves deduplication and pinned questions when an expired group link is renewed', async () => {
     const { token, snapshot, link } = await prepare();
-    const body = payload(snapshot);
-    expect((await submit(token, body)).statusCode).toBe(201);
+    const body = { ...payload(snapshot), language: 'mr' as const };
+    body.answers = [
+      ...body.answers,
+      { questionId: snapshot.sections[0]!.questions[1]!.id, value: true },
+    ];
+    const accepted = await submit(token, body);
+    expect(accepted.statusCode).toBe(201);
+    const id = accepted.json<{ data: { id: string } }>().data.id;
     const draft = await services.questionnaireService.createDraft(questionnaireId, adminId);
     await services.questionnaireService.replaceQuestions(
       questionnaireId,
@@ -584,6 +606,28 @@ integration('group passenger feedback', () => {
       adminId,
     );
     await services.questionnaireService.publish(questionnaireId, draft.id, adminId);
+    const detail = await app.inject({
+      url: `/api/v1/admin/feedback/${id}`,
+      headers: { cookie: adminCookie },
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({
+      data: {
+        language: 'mr',
+        answers: [
+          {
+            prompt: 'तुमचा चालक कसा होता?',
+            englishPrompt: 'How was your driver?',
+            numericScore: 5,
+          },
+          {
+            englishPrompt: 'Would you recommend this driver?',
+            englishLabels: ['Yes'],
+            value: { optionKey: 'yes', label: 'नक्कीच', value: true },
+          },
+        ],
+      },
+    });
     clock = new Date(new Date(link.feedbackAccessTokenExpiresAt).getTime() + 1000);
     expect((await submit(token, payload(snapshot, '+919876543211'))).statusCode).toBe(401);
     expect(

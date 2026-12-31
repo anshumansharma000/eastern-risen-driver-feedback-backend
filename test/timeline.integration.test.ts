@@ -765,7 +765,19 @@ integration('feedback-product driver timeline and booking links', () => {
     expect((await post(event({ photoIds: [upload.id] }))).statusCode).toBe(400);
     await services.timelineService.completePhoto({ token }, upload.id);
     expect((await post(event({ photoIds: [upload.id] }))).statusCode).toBe(201);
-    expect((await services.timelineService.photoUrl(upload.id)).url).toContain('download');
+    const history = await app.inject({
+      url: `/api/v1/admin/timeline/bookings/${bookingId}/events`,
+      headers: { cookie: adminCookie },
+    });
+    expect(history.statusCode).toBe(200);
+    expect(history.json<{ data: unknown[] }>().data).toContainEqual(
+      expect.objectContaining({ photos: [{ id: upload.id }] }),
+    );
+    const url = `/api/v1/admin/timeline/photos/${upload.id}/url`;
+    const preview = await app.inject({ url, headers: { cookie: adminCookie } });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json<{ data: { url: string } }>().data.url).toContain('download');
+    expect((await app.inject({ url, headers: { cookie: driverCookie } })).statusCode).toBe(403);
     await expect(
       services.timelineService.photoUrl(upload.id, { driverId: otherId, accountId: otherAccount }),
     ).rejects.toMatchObject({ statusCode: 403 });

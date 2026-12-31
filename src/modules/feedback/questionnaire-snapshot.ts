@@ -1,4 +1,8 @@
+import { translationsFor, type FeedbackLanguage } from '../questionnaires/feedback-language.js';
+import type { FeedbackTranslations } from '../questionnaires/questionnaire.validator.js';
+
 export interface FeedbackQuestionOption {
+  readonly translations?: FeedbackTranslations;
   readonly valueKey: string;
   readonly label: string;
   readonly scoreValue: number | null;
@@ -6,6 +10,7 @@ export interface FeedbackQuestionOption {
 }
 
 export interface FeedbackQuestion {
+  readonly translations?: FeedbackTranslations;
   readonly id: string;
   readonly stableKey: string;
   readonly prompt: string;
@@ -104,6 +109,46 @@ export function flattenCompositeQuestions(
       questionnairePurpose: section.purpose,
     })),
   );
+}
+
+// Keep translations outside the echoed snapshot so older clients and queued submissions
+// still use the exact same schemaVersion 2 contract.
+export function questionTranslations(sections: readonly FeedbackQuestionnaireSection[]) {
+  return sections.flatMap(({ version }) =>
+    version.questions
+      .filter((q) => q.status === 'ACTIVE')
+      .map((q) => ({
+        questionId: q.id,
+        translations: translationsFor(q.prompt, q.translations),
+        options: q.options.map((option) => ({
+          valueKey: option.valueKey,
+          translations: translationsFor(option.label, option.translations),
+        })),
+      })),
+  );
+}
+
+export function questionsForSubmission(
+  snapshot: ReturnType<typeof buildCompositeQuestionnaireSnapshot>,
+  sections: readonly FeedbackQuestionnaireSection[],
+  language: FeedbackLanguage,
+) {
+  const questions = flattenCompositeQuestions(snapshot);
+  if (language === 'en') return questions;
+  const translations = new Map(questionTranslations(sections).map((q) => [q.questionId, q]));
+  return questions.map((question) => {
+    const localized = translations.get(question.id);
+    return {
+      ...question,
+      prompt: localized?.translations[language] ?? question.prompt,
+      options: question.options.map((option) => ({
+        ...option,
+        label:
+          localized?.options.find((o) => o.valueKey === option.valueKey)?.translations[language] ??
+          option.label,
+      })),
+    };
+  });
 }
 
 function sectionTitle(purpose: QuestionnairePurpose) {

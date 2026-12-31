@@ -3,6 +3,7 @@ import { feedbackBrandingSchema } from '../bookings/booking.schemas.js';
 import { e164PhoneSchema } from '../../shared/http/phone.schemas.js';
 import {
   consentSchema,
+  translationsSchema,
   questionCategorySchema,
   questionnairePurposeSchema,
   questionTypeSchema,
@@ -36,6 +37,18 @@ export const issueFeedbackLinkBodySchema = Type.Object(
 );
 
 export const passengerContextSchema = Type.Object({
+  questionTranslations: Type.Array(
+    Type.Object({
+      questionId: Type.String({ format: 'uuid' }),
+      translations: translationsSchema(1000),
+      options: Type.Array(
+        Type.Object({
+          valueKey: Type.String(),
+          translations: translationsSchema(200),
+        }),
+      ),
+    }),
+  ),
   feedbackBranding: feedbackBrandingSchema,
   engagement: Type.Object({
     id: Type.String({ format: 'uuid' }),
@@ -157,8 +170,16 @@ export const completedPhotoResponseSchema = Type.Object({
 // the immutable questionnaire snapshot to avoid JSON-schema union coercion.
 const answerValueSchema = Type.Unknown();
 
+export const feedbackLanguageSchema = Type.Union([
+  Type.Literal('en'),
+  Type.Literal('hi'),
+  Type.Literal('mr'),
+  Type.Literal('gu'),
+]);
+
 export const submitFeedbackBodySchema = Type.Object(
   {
+    language: Type.Optional(feedbackLanguageSchema),
     clientSubmissionId: Type.String({ format: 'uuid' }),
     questionnaireSnapshot: Type.Unknown(),
     respondent: Type.Object(

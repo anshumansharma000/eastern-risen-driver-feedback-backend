@@ -1,6 +1,8 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import type { FeedbackService } from './feedback.service.js';
+import { translationsFor } from '../questionnaires/feedback-language.js';
+import { questionTranslations } from './questionnaire-snapshot.js';
 import {
   completedPhotoResponseSchema,
   createPhotoUploadBodySchema,
@@ -51,10 +53,12 @@ export const feedbackRoutes: FastifyPluginAsyncTypebox<FeedbackRouteOptions> = a
           },
           allowMultipleSubmissions: context.allowMultipleSubmissions,
           questionnaire: context.snapshot,
+          questionTranslations: questionTranslations(context.questionnaireSections),
           consent: {
             id: context.consent.id,
             version: context.consent.version,
             content: context.consent.content,
+            translations: translationsFor(context.consent.content, context.consent.translations),
             effectiveAt: context.consent.effectiveAt.toISOString(),
             retiredAt: context.consent.retiredAt?.toISOString() ?? null,
           },

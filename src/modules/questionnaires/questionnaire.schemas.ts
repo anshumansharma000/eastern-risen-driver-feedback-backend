@@ -43,10 +43,19 @@ export const questionStatusSchema = Type.Union([
   Type.Literal('ARCHIVED'),
 ]);
 
+export function translationsSchema(maxLength: number) {
+  const translation = Type.Optional(Type.String({ minLength: 1, maxLength, pattern: '\\S' }));
+  return Type.Object(
+    { hi: translation, mr: translation, gu: translation },
+    { additionalProperties: false },
+  );
+}
+
 const optionInputSchema = Type.Object(
   {
     valueKey: Type.String({ minLength: 1, maxLength: 100, pattern: '^[a-z0-9_-]+$' }),
     label: Type.String({ minLength: 1, maxLength: 200 }),
+    translations: Type.Optional(translationsSchema(200)),
     scoreValue: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
   },
   { additionalProperties: false },
@@ -56,6 +65,7 @@ export const questionInputSchema = Type.Object(
   {
     stableKey: Type.String({ minLength: 1, maxLength: 100, pattern: '^[a-z0-9_-]+$' }),
     prompt: Type.String({ minLength: 1, maxLength: 1000 }),
+    translations: Type.Optional(translationsSchema(1000)),
     questionType: questionTypeSchema,
     category: questionCategorySchema,
     status: Type.Optional(questionStatusSchema),
@@ -93,6 +103,7 @@ export const replaceQuestionsBodySchema = Type.Object(
 export const consentBodySchema = Type.Object(
   {
     content: Type.String({ minLength: 1, maxLength: 20_000 }),
+    translations: Type.Optional(translationsSchema(20_000)),
   },
   { additionalProperties: false },
 );
@@ -111,6 +122,7 @@ export const optionSchema = Type.Object({
   id: Type.String({ format: 'uuid' }),
   valueKey: Type.String(),
   label: Type.String(),
+  translations: Type.Optional(translationsSchema(200)),
   scoreValue: Type.Union([Type.Number(), Type.Null()]),
   displayOrder: Type.Integer(),
 });
@@ -119,6 +131,7 @@ export const questionSchema = Type.Object({
   id: Type.String({ format: 'uuid' }),
   stableKey: Type.String(),
   prompt: Type.String(),
+  translations: Type.Optional(translationsSchema(1000)),
   questionType: questionTypeSchema,
   category: questionCategorySchema,
   status: questionStatusSchema,
@@ -153,6 +166,7 @@ export const consentSchema = Type.Object({
   id: Type.String({ format: 'uuid' }),
   version: Type.Integer(),
   content: Type.String(),
+  translations: Type.Optional(translationsSchema(20_000)),
   effectiveAt: Type.String({ format: 'date-time' }),
   retiredAt: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
 });

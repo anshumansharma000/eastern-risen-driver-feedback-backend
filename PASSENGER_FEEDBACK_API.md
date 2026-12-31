@@ -1,4 +1,26 @@
-# Optional passenger details rollout
+# Passenger feedback
+
+## Languages
+
+The context response includes `questionTranslations` alongside the unchanged
+`questionnaire`. Match entries by `questionId` and option labels by `valueKey`.
+The `translations` objects on these entries and on `consent` use `hi`, `mr`,
+and `gu` keys. Use the original English text for missing translations.
+
+Send the original questionnaire as `questionnaireSnapshot` and add an optional
+top-level `language` of `en`, `hi`, `mr`, or `gu`. Omission means English.
+Keep this field in the offline envelope and on retries. The server resolves
+the wording from the pinned versions and records the displayed prompts and
+selected labels. Admin detail returns `language` and, for localized answers,
+`englishPrompt` and applicable `englishLabels` in selection order.
+
+Questionnaire drafts accept `translations` on each question and option.
+New consent versions accept the same field. Authored values override built-in
+translations for common wording. Apply migration `0034_feedback_translations`
+before deploying the API, then deploy the frontend. Keep the nullable columns
+if rolling back the application.
+
+## Optional passenger details
 
 `POST /api/v1/passenger/feedback/submissions` requires phone, explicit privacy
 consent (`consentAccepted: true`), and valid `consentedAt`. Other submission fields,

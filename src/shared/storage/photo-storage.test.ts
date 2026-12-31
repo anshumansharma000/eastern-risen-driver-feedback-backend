@@ -17,6 +17,8 @@ describe('feedback photo sanitization', () => {
     expect(uploadUrl.hostname).toBe('easternrisen.account-id.r2.cloudflarestorage.com');
     expect(uploadUrl.pathname).toBe(`/${uploadKey}`);
     expect(uploadUrl.searchParams.get('X-Amz-Expires')).toBe('600');
+    expect(uploadUrl.searchParams.has('x-amz-checksum-crc32')).toBe(false);
+    expect(uploadUrl.searchParams.has('x-amz-sdk-checksum-algorithm')).toBe(false);
   });
 
   it('normalizes supported images to bounded metadata-free JPEGs', async () => {

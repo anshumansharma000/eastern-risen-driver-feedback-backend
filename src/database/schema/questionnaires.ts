@@ -5,6 +5,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -22,12 +23,15 @@ import {
   questionType,
 } from './enums.js';
 
+export type FeedbackTranslations = Partial<Record<'hi' | 'mr' | 'gu', string>>;
+
 export const consentVersions = pgTable(
   'consent_versions',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     version: integer('version').notNull(),
     content: text('content').notNull(),
+    translations: jsonb('translations').$type<FeedbackTranslations>(),
     effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull().defaultNow(),
     retiredAt: timestamp('retired_at', { withTimezone: true }),
     createdByAccountId: uuid('created_by_account_id')
@@ -106,6 +110,7 @@ export const versionQuestions = pgTable(
       .references(() => questionnaireVersions.id, { onDelete: 'cascade' }),
     stableKey: text('stable_key').notNull(),
     prompt: text('prompt').notNull(),
+    translations: jsonb('translations').$type<FeedbackTranslations>(),
     questionType: questionType('question_type').notNull(),
     category: questionCategory('category').notNull(),
     status: questionStatus('status').notNull().default('ACTIVE'),
@@ -139,6 +144,7 @@ export const questionOptions = pgTable(
       .references(() => versionQuestions.id, { onDelete: 'cascade' }),
     valueKey: text('value_key').notNull(),
     label: text('label').notNull(),
+    translations: jsonb('translations').$type<FeedbackTranslations>(),
     scoreValue: doublePrecision('score_value'),
     displayOrder: integer('display_order').notNull(),
   },
