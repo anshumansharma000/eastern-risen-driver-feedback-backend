@@ -63,9 +63,10 @@ export const photoBody = Type.Object(
 );
 export const progressBody = Type.Object(
   {
-    status: Type.Union(
-      operationalStatuses.filter((s) => s !== 'UNKNOWN').map((s) => Type.Literal(s)),
-    ),
+    status: Type.Union([
+      Type.Literal('AUTO'),
+      ...operationalStatuses.filter((s) => s !== 'UNKNOWN').map((s) => Type.Literal(s)),
+    ]),
     reason: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
   },
   { additionalProperties: false },
@@ -116,6 +117,7 @@ export const contextResponse = Type.Object({
         scheduledEndAt: time,
         vehicle,
         operationalStatus: progressStatus,
+        reportedStatus: Type.Optional(nullable(progressStatus)),
         startedAt: nullable(time),
         completedAt: nullable(time),
       }),
@@ -184,6 +186,7 @@ export const overviewResponse = Type.Object({
       pickupLocation: Type.String(),
       destination: Type.String(),
       operationalStatus: progressStatus,
+      manualStatus: Type.Optional(Type.Boolean()),
       startedAt: nullable(time),
       completedAt: nullable(time),
       latestUpdate: nullable(Type.Record(Type.String(), Type.Unknown())),

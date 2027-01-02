@@ -51,6 +51,7 @@ export const timelineProgress = pgTable(
       .primaryKey()
       .references(() => trips.id, { onDelete: 'cascade' }),
     status: text('status').$type<OperationalStatus>().notNull().default('UNKNOWN'),
+    statusOverride: text('status_override').$type<Exclude<OperationalStatus, 'UNKNOWN'>>(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

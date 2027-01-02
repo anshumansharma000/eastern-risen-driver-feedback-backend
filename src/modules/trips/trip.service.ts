@@ -16,6 +16,7 @@ import {
   vehicles,
   vendors,
 } from '../../database/schema/index.js';
+import { tripProgress } from '../timeline/schedule.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { findPostgresError } from '../../shared/database/postgres-error.js';
 
@@ -85,6 +86,8 @@ const tripSelection = {
     where "trip_sections"."engagement_id" = "trips"."engagement_id"
   ), '[]'::json)`,
   status: trips.status,
+  operationalStatus: tripProgress(),
+  engagementStatus: sql<TripStatus | null>`(select e.status from booking_driver_engagements e where e.id = "trips"."engagement_id")`,
   startedFeedbackAt: trips.startedFeedbackAt,
   createdAt: trips.createdAt,
   updatedAt: trips.updatedAt,
@@ -151,7 +154,7 @@ export class TripService {
           .from(timelineProgress)
           .where(eq(timelineProgress.tripId, id));
         if (
-          (history || (progress && !['UNKNOWN', 'SCHEDULED'].includes(progress.status))) &&
+          (history || (progress?.statusOverride && progress.statusOverride !== 'SCHEDULED')) &&
           bookingId !== current.bookingId
         )
           throw new AppError({
@@ -159,7 +162,7 @@ export class TripService {
             message: 'A trip with timeline history cannot be moved to another booking',
             statusCode: 409,
           });
-        if (driverId !== current.driverId && progress?.status === 'COMPLETED')
+        if (driverId !== current.driverId && progress?.statusOverride === 'COMPLETED')
           throw new AppError({
             code: 'TRIP_OPERATION_COMPLETED',
             message: 'Reopen the completed trip before reassigning it',
@@ -471,9 +474,6 @@ export class TripService {
         vendorName: vendors.name,
         vendorStatus: vendors.status,
         assignmentEnabled: drivers.assignmentEnabled,
-        shiftStartTime: drivers.shiftStartTime,
-        shiftEndTime: drivers.shiftEndTime,
-        timeZone: drivers.timeZone,
       })
       .from(drivers)
       .innerJoin(authAccounts, eq(authAccounts.id, drivers.accountId))
@@ -595,7 +595,6 @@ export class TripService {
         statusCode: 409,
       });
     }
-    this.validateShift(driver, schedule);
 
     const activeTrip = ne(trips.status, 'ARCHIVED');
     const excludeCurrent = excludedTripId ? ne(trips.id, excludedTripId) : undefined;
@@ -831,32 +830,6 @@ export class TripService {
     }
   }
 
-  private validateShift(
-    driver: Awaited<ReturnType<TripService['resolveDriver']>>,
-    schedule: { scheduledAt: Date; scheduledEndAt: Date },
-  ) {
-    if (!driver.shiftStartTime || !driver.shiftEndTime) return;
-    const start = localDateTime(schedule.scheduledAt, driver.timeZone);
-    const end = localDateTime(schedule.scheduledEndAt, driver.timeZone);
-    const shiftStartMilliseconds = parseTimeMilliseconds(driver.shiftStartTime);
-    const shiftEndMilliseconds = parseTimeMilliseconds(driver.shiftEndTime);
-    const startDay = Date.UTC(start.year, start.month - 1, start.day);
-    const startWallTime = startDay + start.milliseconds;
-    const endWallTime = Date.UTC(end.year, end.month - 1, end.day) + end.milliseconds;
-    const overnight = shiftEndMilliseconds < shiftStartMilliseconds;
-    let shiftAnchorDay = startDay;
-    if (overnight && start.milliseconds < shiftEndMilliseconds) shiftAnchorDay -= 86_400_000;
-    const shiftStart = shiftAnchorDay + shiftStartMilliseconds;
-    const shiftEnd = shiftAnchorDay + (overnight ? 86_400_000 : 0) + shiftEndMilliseconds;
-    if (startWallTime < shiftStart || endWallTime > shiftEnd) {
-      throw new AppError({
-        code: 'TRIP_OUTSIDE_DRIVER_SHIFT',
-        message: 'The trip falls outside the selected driver’s shift',
-        statusCode: 409,
-      });
-    }
-  }
-
   private mapAssignmentDatabaseError(error: unknown): unknown {
     const postgresError = findPostgresError(error, '23505');
     if (postgresError?.constraint === 'engagement_feedback_sections_booking_boundary_unique') {
@@ -896,30 +869,4 @@ function compareTripOrder(
 
 function normalizeComparable(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
-}
-
-function parseTimeMilliseconds(value: string): number {
-  const [hours, minutes, seconds = 0] = value.split(':').map(Number);
-  return ((hours! * 60 + minutes!) * 60 + seconds) * 1000;
-}
-
-function localDateTime(date: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const value = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((part) => part.type === type)!.value);
-  return {
-    year: value('year'),
-    month: value('month'),
-    day: value('day'),
-    milliseconds: ((value('hour') * 60 + value('minute')) * 60 + value('second')) * 1000,
-  };
 }

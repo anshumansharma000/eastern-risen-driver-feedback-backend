@@ -17,33 +17,31 @@ used to authorise driver updates or change core booking status.
    This repository implements the backend; the browser UI is maintained separately.
 4. Run `npm run photos:cleanup` at least hourly, as for passenger photos.
 
-Legacy trips receive operational status `UNKNOWN` (display “Progress not recorded”).
-New trips created through the trip service start at `SCHEDULED`. Do not infer actual
-completion from passenger feedback or existing booking status.
-
 ## Operational and feedback lifecycles
 
-Existing trip `status` remains the passenger feedback lifecycle. Operational
-progress is stored independently as `UNKNOWN`, `SCHEDULED`, `IN_PROGRESS`,
-`COMPLETED`, or `CANCELLED`.
+Trip `status` tracks feedback. The API calculates `operationalStatus` from the
+trip schedule at read time, including for legacy trips. It is `SCHEDULED`
+before the start, `IN_PROGRESS` from the start and `COMPLETED` 30 minutes
+after the scheduled end. Admin overrides persist across schedule edits.
 
-Milestones: `TRIP_STARTED`, `PASSENGER_PICKED_UP`, `ARRIVED`, `DROPPED_OFF`,
-`TRIP_COMPLETED`. Other updates: `NOTE`, `DELAY`, `CORRECTION`.
+Booking `operationalStatus` is `ACTIVE` with no trips, `SCHEDULED` when all
+unarchived trips are upcoming, and `IN_PROGRESS` when any trip has started
+or completed and others remain unfinished. All cancelled trips yield
+`CANCELLED`. All terminal trips with at least one completed yield `COMPLETED`.
+The legacy booking `status` groups scheduled and in-progress bookings under
+`ACTIVE`. List filters use the effective status. `manualStatus` identifies
+an override. The legacy `readyToClose` field is always false.
 
-Start or pickup moves progress to `IN_PROGRESS`. Arrival/drop-off retains current
-progress. Only explicit completion moves progress to `COMPLETED`. Drivers can
-complete a trip even if an earlier milestone was missed. Completion cannot
-precede a recorded start. Notes/photos/corrections can be submitted after completion
-within the reporting window. A late milestone at or before the completion time
-can enter history without reversing status. A second completion or a milestone
-later than completion requires an admin to reopen the trip. Operational cancellation
-blocks new milestones but permits explanatory notes. Booking cancellation/archive
-blocks all driver access.
+Admin booking PATCH accepts `SCHEDULED`, `IN_PROGRESS`, `ACTIVE`, `COMPLETED`,
+`CANCELLED` or `AUTO` to resume calculation. Cancellation revokes driver
+links and displays unfinished trips as cancelled. Explicit completion can
+be set regardless of feedback configuration. Archived records are read-only.
 
-Drivers do not close bookings. Admin booking closure remains an explicit action;
-`readyToClose` is an advisory summary, true when at least one unarchived trip
-exists and every such trip is operationally completed/cancelled. It does not change
-commercial/core booking status or require passenger feedback to be submitted.
+Drivers can report milestones, notes, delays and corrections within the
+reporting window. `reportedStatus` and actual timestamps reflect driver
+reports. Reports do not change the booking or trip operational status.
+The existing milestone sequence validation applies to reported progress.
+Feedback collection and commercial booking status are independent.
 
 ## Entry points and authentication
 
@@ -122,11 +120,9 @@ outside this history. A queued or sent message still awaits delivery.
 ### Progress overrides
 
 Progress body: `{ "status": "SCHEDULED", "reason": "Trip reopened after early completion" }`.
-Allowed override values are SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED. Overrides
-start a fresh operational cycle: reset actual times for the selected status,
-increment `assignmentVersion`, preserve event history, and invalidate previous
-link grants/queued events. Refresh/reissue driver access and reload context afterwards.
-The override and reason are recorded in feedback audit history.
+Use SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED or AUTO. AUTO restores
+schedule calculation. Overrides preserve actual times, event history,
+assignment versions and link grants. The reason is recorded in audit history.
 
 ## Driver endpoints
 

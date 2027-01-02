@@ -706,10 +706,7 @@ integration('vehicle and trip APIs', () => {
       scheduledAt: '2031-08-12T03:30:00.000Z',
       scheduledEndAt: '2031-08-12T04:30:00.000Z',
     });
-    expect(outsideShift.statusCode).toBe(409);
-    expect(outsideShift.json()).toMatchObject({
-      error: { code: 'TRIP_OUTSIDE_DRIVER_SHIFT' },
-    });
+    expect(outsideShift.statusCode, outsideShift.body).toBe(201);
 
     await app.inject({
       method: 'PATCH',

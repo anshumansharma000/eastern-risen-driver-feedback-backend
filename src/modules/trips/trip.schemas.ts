@@ -106,6 +106,8 @@ export const tripSchema = Type.Object({
   creationSource: tripCreationSourceSchema,
   feedbackPurposes: feedbackPurposesSchema,
   status: tripStatusSchema,
+  operationalStatus: Type.Optional(Type.String()),
+  engagementStatus: Type.Optional(Type.Union([tripStatusSchema, Type.Null()])),
   startedFeedbackAt: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
   createdAt: Type.String({ format: 'date-time' }),
   updatedAt: Type.String({ format: 'date-time' }),

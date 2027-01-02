@@ -24,6 +24,7 @@ import {
   type AcceptedPhotoContentType,
   type PhotoStorage,
 } from '../../shared/storage/photo-storage.js';
+import { bookingLifecycle, tripProgress } from './schedule.js';
 import { nextProgress, timelineError, validateEventTimes } from './timeline.rules.js';
 
 type Tx = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
@@ -54,6 +55,10 @@ export class TimelineService {
     private readonly now = () => new Date(),
   ) {}
 
+  private clock() {
+    return sql`${this.now().toISOString()}::timestamptz`;
+  }
+
   private async lockBooking(tx: Tx, bookingId: string) {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${'booking:' + bookingId}, 0))`,
@@ -64,7 +69,11 @@ export class TimelineService {
       .where(eq(bookings.id, bookingId))
       .for('update');
     if (!booking) timelineError('BOOKING_NOT_FOUND', 'Booking was not found', 404);
-    return booking;
+    const [effective] = await tx
+      .select({ status: bookingLifecycle(this.clock()) })
+      .from(bookings)
+      .where(eq(bookings.id, bookingId));
+    return { ...booking, status: effective!.status };
   }
 
   async issueLink(
@@ -381,11 +390,13 @@ export class TimelineService {
           scheduledAt: trips.scheduledAt,
           scheduledEndAt: trips.scheduledEndAt,
           vehicle: trips.vehicleSnapshot,
-          operationalStatus: timelineProgress.status,
+          operationalStatus: tripProgress(this.clock()),
+          reportedStatus: timelineProgress.status,
           startedAt: timelineProgress.startedAt,
           completedAt: timelineProgress.completedAt,
         })
         .from(trips)
+        .innerJoin(bookings, eq(bookings.id, trips.bookingId))
         .leftJoin(timelineProgress, eq(timelineProgress.tripId, trips.id))
         .where(
           and(
@@ -437,7 +448,7 @@ export class TimelineService {
       const condition = and(
         eq(trips.driverId, driverId),
         ne(trips.status, 'ARCHIVED'),
-        inArray(bookings.status, ['ACTIVE', 'COMPLETED']),
+        inArray(bookingLifecycle(this.clock()), ['ACTIVE', 'COMPLETED']),
       );
       const rows = await tx
         .selectDistinct({
@@ -445,7 +456,7 @@ export class TimelineService {
           bookingReference: bookings.bookingReference,
           startsAt: bookings.startsAt,
           endsAt: bookings.endsAt,
-          status: bookings.status,
+          status: bookingLifecycle(this.clock()),
         })
         .from(bookings)
         .innerJoin(trips, eq(trips.bookingId, bookings.id))
@@ -565,6 +576,11 @@ export class TimelineService {
         .select()
         .from(timelineProgress)
         .where(eq(timelineProgress.tripId, trip.id));
+      if (
+        progress!.statusOverride === 'CANCELLED' &&
+        !['NOTE', 'DELAY', 'CORRECTION'].includes(input.type)
+      )
+        timelineError('TRIP_OPERATION_CANCELLED', 'Cancelled trips cannot receive milestones');
       const status = nextProgress(
         progress!.status,
         input.type,
@@ -756,7 +772,7 @@ export class TimelineService {
         tripId: trips.id,
         bookingId: bookings.id,
         bookingReference: bookings.bookingReference,
-        bookingStatus: bookings.status,
+        bookingStatus: bookingLifecycle(this.clock()),
         driverId: trips.driverId,
         driverName: trips.driverNameSnapshot,
         assignmentVersion: trips.assignmentVersion,
@@ -764,14 +780,15 @@ export class TimelineService {
         scheduledEndAt: trips.scheduledEndAt,
         pickupLocation: trips.pickupLocation,
         destination: trips.destination,
-        operationalStatus: sql<OperationalStatus>`coalesce(${timelineProgress.status},'UNKNOWN')`,
+        operationalStatus: tripProgress(this.clock()),
+        manualStatus: sql<boolean>`${timelineProgress.statusOverride} is not null`,
         startedAt: timelineProgress.startedAt,
         completedAt: timelineProgress.completedAt,
         latestUpdate: sql<Record<
           string,
           unknown
         > | null>`(select json_build_object('id',e.id,'type',e.type,'occurredAt',e.occurred_at,'receivedAt',e.received_at,'driverName',e.driver_name_snapshot) from feedback_timeline_events e where e.trip_id = ${trips.id} order by e.received_at desc,e.id desc limit 1)`,
-        readyToClose: sql<boolean>`${bookings.status} = 'ACTIVE' and exists(select 1 from trips t where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED') and not exists(select 1 from trips t left join feedback_trip_progress p on p.trip_id = t.id where t.booking_id = ${bookings.id} and t.status <> 'ARCHIVED' and coalesce(p.status,'UNKNOWN') not in ('COMPLETED','CANCELLED'))`,
+        readyToClose: sql<boolean>`false`,
       })
       .from(trips)
       .innerJoin(bookings, eq(bookings.id, trips.bookingId))
@@ -787,10 +804,10 @@ export class TimelineService {
   private operationalOrder() {
     const now = this.now().toISOString();
     const rank = sql`case
-      when ${bookings.status} <> 'ACTIVE' then 5
-      when ${timelineProgress.status} in ('COMPLETED', 'CANCELLED') then 4
+      when ${bookingLifecycle(this.clock())} <> 'ACTIVE' then 5
+      when ${tripProgress(this.clock())} in ('COMPLETED', 'CANCELLED') then 4
       when ${trips.scheduledEndAt} <= ${now}::timestamptz then 0
-      when ${timelineProgress.status} = 'IN_PROGRESS' or ${trips.scheduledAt} <= ${now}::timestamptz then 1
+      when ${tripProgress(this.clock())} = 'IN_PROGRESS' then 1
       when (${trips.scheduledAt} at time zone 'Asia/Kolkata')::date =
            (${now}::timestamptz at time zone 'Asia/Kolkata')::date then 2
       else 3
@@ -798,44 +815,32 @@ export class TimelineService {
     return [asc(rank), asc(trips.scheduledAt), asc(trips.id)];
   }
 
-  async setProgress(tripId: string, status: OperationalStatus, reason: string, accountId: string) {
+  async setProgress(
+    tripId: string,
+    status: Exclude<OperationalStatus, 'UNKNOWN'> | 'AUTO',
+    reason: string,
+    accountId: string,
+  ) {
     return this.db.transaction(async (tx) => {
       const [trip] = await tx.select().from(trips).where(eq(trips.id, tripId));
       if (!trip) timelineError('TRIP_NOT_FOUND', 'Trip was not found', 404);
       const booking = await this.lockBooking(tx, trip.bookingId);
-      if (booking.status !== 'ACTIVE' || trip.status === 'ARCHIVED')
-        timelineError('BOOKING_NOT_AVAILABLE', 'Reopen the booking before changing trip progress');
+      if (booking.status === 'ARCHIVED' || trip.status === 'ARCHIVED')
+        timelineError('BOOKING_NOT_AVAILABLE', 'Archived records cannot be changed');
       const [freshTrip] = await tx.select().from(trips).where(eq(trips.id, tripId)).for('update');
       if (!freshTrip || freshTrip.bookingId !== trip.bookingId || freshTrip.status === 'ARCHIVED')
         timelineError('TRIP_ASSIGNMENT_CHANGED', 'Trip changed; reload before changing progress');
       const [current] = await tx
-        .select()
-        .from(timelineProgress)
-        .where(eq(timelineProgress.tripId, tripId));
-      const now = this.now();
+        .select({ status: tripProgress(this.clock()) })
+        .from(trips)
+        .innerJoin(bookings, eq(bookings.id, trips.bookingId))
+        .where(eq(trips.id, tripId));
+      const override = status === 'AUTO' ? null : status;
+      const values = { statusOverride: override, updatedAt: this.now() };
       await tx
         .insert(timelineProgress)
-        .values({
-          tripId,
-          status,
-          completedAt: status === 'COMPLETED' ? now : null,
-          startedAt: status === 'IN_PROGRESS' ? now : null,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: timelineProgress.tripId,
-          set: {
-            status,
-            completedAt: status === 'COMPLETED' ? now : null,
-            startedAt: status === 'IN_PROGRESS' ? now : null,
-            updatedAt: now,
-          },
-        });
-      // New operational cycle rejects queued events and link grants from the previous cycle.
-      await tx
-        .update(trips)
-        .set({ assignmentVersion: sql`${trips.assignmentVersion}+1`, updatedAt: now })
-        .where(eq(trips.id, tripId));
+        .values({ tripId, ...values })
+        .onConflictDoUpdate({ target: timelineProgress.tripId, set: values });
       await tx.insert(auditEvents).values({
         actorAccountId: accountId,
         action: 'TRIP_OPERATION_CHANGED',
@@ -843,7 +848,12 @@ export class TimelineService {
         entityId: tripId,
         metadata: { from: current?.status ?? 'UNKNOWN', to: status, reason: reason.trim() },
       });
-      return { tripId, status };
+      const [updated] = await tx
+        .select({ status: tripProgress(this.clock()) })
+        .from(trips)
+        .innerJoin(bookings, eq(bookings.id, trips.bookingId))
+        .where(eq(trips.id, tripId));
+      return { tripId, status: updated!.status };
     });
   }
 

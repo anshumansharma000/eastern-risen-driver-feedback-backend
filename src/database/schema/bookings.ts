@@ -21,6 +21,8 @@ export const bookings = pgTable(
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
     status: bookingStatus('status').notNull().default('ACTIVE'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    statusOverride: text('status_override').$type<'ACTIVE' | 'SCHEDULED' | 'IN_PROGRESS'>(),
     notes: text('notes'),
     createdByAccountId: uuid('created_by_account_id')
       .notNull()

@@ -20,6 +20,8 @@ export interface TripView {
   readonly creationSource: 'ADMIN_ASSIGNED' | 'DRIVER_ENTERED';
   readonly feedbackPurposes: readonly QuestionnairePurpose[];
   readonly status: 'READY' | 'FEEDBACK_STARTED' | 'SUBMITTED' | 'ARCHIVED';
+  readonly operationalStatus?: string;
+  readonly engagementStatus?: TripView['status'] | null;
   readonly startedFeedbackAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -54,6 +56,8 @@ export function presentTrip(trip: TripView) {
     creationSource: trip.creationSource,
     feedbackPurposes: [...trip.feedbackPurposes],
     status: trip.status,
+    ...(trip.engagementStatus !== undefined ? { engagementStatus: trip.engagementStatus } : {}),
+    ...(trip.operationalStatus ? { operationalStatus: trip.operationalStatus } : {}),
     startedFeedbackAt: trip.startedFeedbackAt?.toISOString() ?? null,
     createdAt: trip.createdAt.toISOString(),
     updatedAt: trip.updatedAt.toISOString(),

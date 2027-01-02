@@ -1,14 +1,9 @@
 import { and, count, desc, eq, ne, sql, type SQL } from 'drizzle-orm';
+import { bookingLifecycle, bookingProgress } from '../timeline/schedule.js';
 import sharp from 'sharp';
 import type { AppDatabase } from '../../database/client.js';
 import { commercialBookings } from '../core/persistence/commercial.schema.js';
-import {
-  auditEvents,
-  driverBookingLinks,
-  bookingDriverEngagements,
-  bookings,
-  trips,
-} from '../../database/schema/index.js';
+import { auditEvents, driverBookingLinks, bookings, trips } from '../../database/schema/index.js';
 import { findPostgresError } from '../../shared/database/postgres-error.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import type { FieldEncryptor } from '../../shared/security/field-encryption.js';
@@ -37,7 +32,7 @@ export interface UpdateBookingInput {
   readonly startsAt?: string;
   readonly endsAt?: string;
   readonly notes?: string | null;
-  readonly status?: Exclude<BookingStatus, 'ARCHIVED'>;
+  readonly status?: Exclude<BookingStatus, 'ARCHIVED'> | 'AUTO' | 'SCHEDULED' | 'IN_PROGRESS';
 }
 
 const bookingSelection = {
@@ -50,7 +45,9 @@ const bookingSelection = {
   passengerPhoneCiphertext: bookings.passengerPhoneCiphertext,
   startsAt: bookings.startsAt,
   endsAt: bookings.endsAt,
-  status: bookings.status,
+  status: bookingLifecycle(),
+  operationalStatus: bookingProgress(),
+  manualStatus: sql<boolean>`"bookings"."status_override" is not null or "bookings"."status" <> 'ACTIVE'`,
   notes: bookings.notes,
   // Keep both sides qualified: Drizzle strips qualifiers from interpolated columns
   // inside a scalar selection, which would otherwise compare trips.booking_id to
@@ -142,7 +139,6 @@ export class BookingService {
             statusCode: 409,
           });
         }
-        if (input.status === 'COMPLETED') await this.validateTourFeedbackConfiguration(id, tx);
         const [updated] = await tx
           .update(bookings)
           .set({
@@ -167,7 +163,21 @@ export class BookingService {
             startsAt: period.startsAt,
             endsAt: period.endsAt,
             ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
-            ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.status !== undefined
+              ? {
+                  status:
+                    input.status === 'CANCELLED' || input.status === 'COMPLETED'
+                      ? input.status
+                      : 'ACTIVE',
+                  cancelledAt: input.status === 'CANCELLED' ? new Date() : null,
+                  statusOverride:
+                    input.status === 'SCHEDULED' ||
+                    input.status === 'IN_PROGRESS' ||
+                    input.status === 'ACTIVE'
+                      ? input.status
+                      : null,
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(and(eq(bookings.id, id), ne(bookings.status, 'ARCHIVED')))
@@ -178,7 +188,10 @@ export class BookingService {
           action: 'BOOKING_UPDATED',
           entityType: 'BOOKING',
           entityId: id,
-          metadata: { changedFields: Object.keys(input).sort().join(',') },
+          metadata: {
+            changedFields: Object.keys(input).sort().join(','),
+            ...(input.status ? { from: current.operationalStatus, to: input.status } : {}),
+          },
         });
         if (input.status === 'CANCELLED')
           await tx
@@ -261,7 +274,7 @@ export class BookingService {
 
   async list(input: { status?: BookingStatus; page: number; pageSize: number }) {
     const conditions: SQL[] = [
-      input.status ? eq(bookings.status, input.status) : ne(bookings.status, 'ARCHIVED'),
+      input.status ? eq(bookingLifecycle(), input.status) : ne(bookings.status, 'ARCHIVED'),
     ];
     const filter = and(...conditions);
     const offset = (input.page - 1) * input.pageSize;
@@ -328,37 +341,6 @@ export class BookingService {
       throw new AppError({
         code: 'COMMERCIAL_BOOKING_NOT_CONFIRMED',
         message: 'A linked commercial booking must be confirmed',
-        statusCode: 409,
-      });
-    }
-  }
-
-  private async validateTourFeedbackConfiguration(
-    bookingId: string,
-    database: Pick<AppDatabase, 'select'> = this.db,
-  ) {
-    const [lastEngagement] = await database
-      .select({
-        id: bookingDriverEngagements.id,
-        hasTour: sql<boolean>`exists (
-          select 1 from "engagement_feedback_sections" as "tour_section"
-          where "tour_section"."engagement_id" = "booking_driver_engagements"."id"
-            and "tour_section"."purpose" = 'TOUR_EXPERIENCE'
-        )`,
-      })
-      .from(bookingDriverEngagements)
-      .where(
-        and(
-          eq(bookingDriverEngagements.bookingId, bookingId),
-          ne(bookingDriverEngagements.status, 'ARCHIVED'),
-        ),
-      )
-      .orderBy(desc(bookingDriverEngagements.sequenceNumber))
-      .limit(1);
-    if (!lastEngagement || !lastEngagement.hasTour) {
-      throw new AppError({
-        code: 'BOOKING_TOUR_FEEDBACK_MISSING',
-        message: 'The final engagement must include tour experience feedback',
         statusCode: 409,
       });
     }

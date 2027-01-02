@@ -693,12 +693,14 @@ integration('feedback-product driver timeline and booking links', () => {
       payload: { status: 'SCHEDULED', reason: 'Trip reopened' },
     });
     expect(reopen.statusCode).toBe(200);
-    expect((await post(event())).statusCode).toBe(409);
-    await createAdditionalTrip();
-    expect((await post(event({ assignmentVersion: 2 }))).statusCode).toBe(403);
-    const fresh = await services.timelineService.issueLink(bookingId, driverId, adminId, {});
-    token = new URLSearchParams(new URL(fresh.link).hash.slice(1)).get('token')!;
-    expect((await post(event({ assignmentVersion: 2 }))).statusCode).toBe(201);
+    const context = await services.timelineService.context({ token });
+    expect(context.trips[0]).toMatchObject({
+      assignmentVersion: 1,
+      operationalStatus: 'SCHEDULED',
+      reportedStatus: 'COMPLETED',
+      completedAt: clock,
+    });
+    expect((await post(event({ type: 'NOTE', note: 'Still reporting' }))).statusCode).toBe(201);
   });
   it('preserves timeline and link when schedule edits rebuild feedback engagements', async () => {
     expect((await post(event())).statusCode).toBe(201);
@@ -919,29 +921,61 @@ integration('feedback-product driver timeline and booking links', () => {
         .statusCode,
     ).toBe(403);
   });
-  it('denies inactive drivers and exposes readiness only when every active trip is completed', async () => {
+  it('derives progress from schedules independently of reports and honours overrides', async () => {
+    const overview = async () => (await services.timelineService.overview(1, 100, bookingId)).data;
     await post(event({ type: 'TRIP_COMPLETED' }));
-    const before = await services.timelineService.overview(1, 100, bookingId);
-    expect(before.data.every((t) => !t.readyToClose)).toBe(true);
+    expect((await overview()).every((t) => t.operationalStatus === 'SCHEDULED')).toBe(true);
+    const trip = await services.tripService.get(tripId);
+    clock = trip.scheduledAt;
+    expect((await overview()).find((t) => t.tripId === tripId)?.operationalStatus).toBe(
+      'IN_PROGRESS',
+    );
+    clock = new Date(trip.scheduledEndAt.getTime() + 1799999);
+    expect((await overview()).find((t) => t.tripId === tripId)?.operationalStatus).toBe(
+      'IN_PROGRESS',
+    );
+    clock = new Date(trip.scheduledEndAt.getTime() + 1800000);
+    expect((await overview()).find((t) => t.tripId === tripId)?.operationalStatus).toBe(
+      'COMPLETED',
+    );
+    expect((await overview())[0]!.bookingStatus).toBe('ACTIVE');
+    const other = await services.tripService.get(otherTripId);
+    clock = new Date(other.scheduledEndAt.getTime() + 1800000);
+    expect((await overview()).every((t) => t.bookingStatus === 'COMPLETED')).toBe(true);
+    expect((await overview()).find((t) => t.tripId === otherTripId)?.completedAt).toBeNull();
+    await services.timelineService.setProgress(otherTripId, 'SCHEDULED', 'Delayed', adminId);
+    expect((await overview())[0]!.bookingStatus).toBe('ACTIVE');
+    await services.timelineService.setProgress(otherTripId, 'AUTO', 'Resume', adminId);
+    expect((await overview())[0]!.bookingStatus).toBe('COMPLETED');
+    await services.bookingService.update(bookingId, { status: 'IN_PROGRESS' }, adminId);
+    expect((await overview())[0]!.bookingStatus).toBe('ACTIVE');
+    await services.bookingService.update(bookingId, { status: 'AUTO' }, adminId);
+    expect((await overview())[0]!.bookingStatus).toBe('COMPLETED');
+  });
+  it('filters bookings by effective status and honours manual cancellation and reactivation', async () => {
+    const list = async (status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED') =>
+      (await services.bookingService.list({ status, page: 1, pageSize: 100 })).items.find(
+        (b) => b.id === bookingId,
+      );
+    expect(await list('ACTIVE')).toMatchObject({
+      operationalStatus: 'SCHEDULED',
+      manualStatus: false,
+    });
+    await services.timelineService.setProgress(tripId, 'CANCELLED', 'Cancelled', adminId);
+    await services.timelineService.setProgress(otherTripId, 'CANCELLED', 'Cancelled', adminId);
+    expect(await list('CANCELLED')).toMatchObject({ manualStatus: false });
+    await services.timelineService.setProgress(otherTripId, 'COMPLETED', 'Finished', adminId);
+    expect(await list('COMPLETED')).toMatchObject({ manualStatus: false });
+    await services.bookingService.update(bookingId, { status: 'ACTIVE' }, adminId);
+    expect(await list('ACTIVE')).toMatchObject({ manualStatus: true });
+    await services.bookingService.update(bookingId, { status: 'AUTO' }, adminId);
+    expect(await list('COMPLETED')).toMatchObject({ manualStatus: false });
+  });
+  it('denies inactive drivers', async () => {
     await services.timelineService.submit(
       { driverId: otherId, accountId: otherAccount },
       event({ tripId: otherTripId, type: 'TRIP_COMPLETED' }),
     );
-    expect(
-      (await services.timelineService.overview(1, 100, bookingId)).data.every(
-        (t) => t.readyToClose,
-      ),
-    ).toBe(true);
-    await database.db
-      .update(bookings)
-      .set({ status: 'COMPLETED' })
-      .where(eq(bookings.id, bookingId));
-    expect(
-      (await services.timelineService.overview(1, 100, bookingId)).data.every(
-        (t) => !t.readyToClose,
-      ),
-    ).toBe(true);
-    await database.db.update(bookings).set({ status: 'ACTIVE' }).where(eq(bookings.id, bookingId));
     await database.db
       .update(authAccounts)
       .set({ status: 'DEACTIVATED' })

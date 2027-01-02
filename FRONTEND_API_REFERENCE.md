@@ -507,6 +507,8 @@ interface Booking {
   startsAt: string;
   endsAt: string;
   status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'ARCHIVED';
+  operationalStatus: 'ACTIVE' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'ARCHIVED';
+  manualStatus: boolean;
   notes: string | null;
   tripCount: number;
   createdAt: string;
@@ -530,7 +532,7 @@ type UpdateBookingRequest = Partial<{
   startsAt: string;
   endsAt: string;
   notes: string | null;
-  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'SCHEDULED' | 'IN_PROGRESS' | 'AUTO';
 }>; // at least one property
 ```
 
@@ -609,7 +611,7 @@ Admin list query:
 Only `READY` trips are editable. Assignment also requires a future schedule,
 different pickup and destination, a unique booking reference, an active and
 assignment-enabled driver, an active vehicle, no driver/vehicle overlap, no
-overlapping driver leave, and a schedule contained by the configured shift. An
+overlapping driver leave. Shift hours are informational. An
 outsourced driver also requires an active vendor.
 
 The admin feedback-link endpoint issues or reuses the trip's feedback handoff

@@ -107,7 +107,7 @@ export const adminTimelineRoutes: FastifyPluginAsyncTypebox<Options> = async (ap
       schema: {
         tags: tag,
         summary:
-          'Override or reopen operational progress with an audited reason; invalidates old assignment grants',
+          'Override scheduled progress or resume automatic status with an audited reason',
         params: idParams,
         body: progressBody,
         response: { 200: progressResponse },
